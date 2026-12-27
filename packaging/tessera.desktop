@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Tessera
+GenericName=Matrix Client
+Comment=Encrypted chat and group calls over Matrix
+Comment[de]=Verschlüsselte Chats und Gruppenanrufe über Matrix
+Comment[es]=Chat cifrado y llamadas grupales por Matrix
+Comment[fr]=Discussions chiffrées et appels de groupe via Matrix
+Comment[pl]=Szyfrowany czat i rozmowy grupowe przez Matrix
+Exec=tessera %u
+Icon=tessera
+Terminal=false
+StartupNotify=true
+StartupWMClass=tessera
+Categories=Network;InstantMessaging;Chat;
+Keywords=Matrix;chat;call;
+MimeType=x-scheme-handler/matrix;

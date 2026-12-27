@@ -1,0 +1,17 @@
+[package]
+name = "tessera-widget"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+description = "Shows one Matrix widget in a window, for Tessera"
+publish = false
+
+[dependencies]
+serde_json = "1"
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+
+[target.'cfg(not(windows))'.dependencies]
+gtk = "0.19"
+
+[target.'cfg(windows)'.dependencies]
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }

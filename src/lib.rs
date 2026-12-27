@@ -1,0 +1,14 @@
+#![recursion_limit = "512"]
+pub mod backend;
+pub mod call;
+pub mod desktop;
+pub mod i18n;
+pub mod links;
+pub mod media;
+pub mod model;
+pub mod pdf;
+pub mod profiles;
+pub mod settings;
+pub mod slash;
+pub mod spelling;
+pub mod ui;

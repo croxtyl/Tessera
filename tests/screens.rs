@@ -1,0 +1,720 @@
+//! Renders real screens without a window or a server. Set `TESSERA_SHOTS` to a
+//! folder to keep the images.
+use egui_kittest::{Harness, kittest::Queryable};
+use std::{cell::RefCell, rc::Rc};
+use tessera::{backend::Command, model::*, ui::{Interface, theme}};
+
+const T: u64 = 1_790_000_000_000;
+
+fn text(plain: &str) -> Body { Body::Text { plain: plain.into(), html: None, emote: false, notice: false } }
+
+fn message(n: u64, who: &str, body: Body) -> Message {
+    Message {
+        key: n.to_string(), event_id: Some(format!("$event{n}")), sender: format!("@{}:x", who.to_lowercase()), sender_name: who.into(), sender_avatar: None,
+        time_ms: T + n * 60_000, body, sort: Sort::Usual, effect: None, mine: who == "Mira", editable: who == "Mira", edited: false, highlighted: false, reply: None, thread_root: None,
+        thread_replies: 0, link: None, reactions: vec![], read_by: vec![], delivery: Delivery::Sent, warning: None,
+    }
+}
+
+fn sample() -> State {
+    let room = |id: &str, name: &str, preview: &str, unread, mentions| RoomRow {
+        id: id.into(), name: name.into(), preview: preview.into(), unread, mentions, time_ms: T, members: 12, encrypted: true, ..RoomRow::default()
+    };
+    let mut rooms = vec![
+        room("!garden", "Garden plans", "Jonas: The seedlings arrived", 0, 0),
+        room("!jonas", "Jonas", "You: See you at six", 3, 0),
+        room("!climb", "Climbing on Thursdays, all levels welcome", "Ada: Who is bringing the rope?", 14, 2),
+        room("!call", "Standup", "", 0, 0),
+        room("!space", "Allotment", "", 0, 0),
+    ];
+    rooms[1].direct = true;
+    rooms[3].in_call = vec!["@ada:x".into(), "@jonas:x".into()];
+    rooms[4].is_space = true;
+    let mut first = message(1, "Jonas", text("The seedlings arrived this morning. Tomatoes, beans and far too much basil 🌱"));
+    first.reactions = vec![Reaction { key: "🎉".into(), count: 3, mine: true, who: vec![] }];
+    first.thread_replies = 4;
+    let mut answer = message(4, "Mira", text("I can take the basil. Does Saturday work for planting?"));
+    answer.reply = Some(Reply { event_id: "$event1".into(), sender: "Jonas".into(), text: "The seedlings arrived this morning.".into() });
+    answer.edited = true;
+    answer.read_by = vec!["@jonas:x".into()];
+    let mut mention = message(6, "Ada", text("Mira, Saturday is good. 你好 to everyone new here"));
+    mention.highlighted = true;
+    let poll = Body::Poll(Poll { question: "Where do the beans go?".into(), max: 1, closed: false, secret: false, answers: vec![
+        PollAnswer { id: "a".into(), text: "By the fence".into(), votes: 3, mine: true }, PollAnswer { id: "b".into(), text: "Next to the shed".into(), votes: 1, mine: false },
+    ] });
+    let photo = Body::Media { media: Media { kind: Attachment::Image, source: String::new(), name: "seedlings.jpg".into(), mime: "image/jpeg".into(), size: 2_400_000, width: 0, height: 0, duration_ms: 0, waveform: vec![], thumbnail: None }, caption: None };
+    let rows = [Row::Start, Row::Day(T)].into_iter().chain(
+        [first, message(2, "Jonas", photo), message(3, "Ada", Body::Status("Ada joined".into())), answer, message(5, "Ada", poll)].map(|m| Row::Message(Box::new(m)))
+    ).chain([Row::Unread, Row::Message(Box::new(mention))]).collect();
+    let person = |id: &str, name: &str, power| MemberRow { user_id: id.into(), name: name.into(), power, ..MemberRow::default() };
+    State {
+        members: vec![person("@mira:x", "Mira", 100), person("@ada:x", "Ada", 0), person("@jonas:x", "Jonas", 50)],
+        screen: Screen::Main, connection: Connection::Online, rooms,
+        me: Profile { user_id: "@mira:x".into(), name: "Mira".into(), ..Profile::default() },
+        timeline: Timeline { room: "!garden".into(), rows, at_start: true, typing: vec!["Jonas".into()], ..Timeline::default() },
+        ..State::default()
+    }
+}
+
+type Sent = Rc<RefCell<Vec<Command>>>;
+
+fn open(state: State, theme_choice: egui::Theme) -> (Harness<'static>, Sent) { follow(Rc::new(RefCell::new(state)), theme_choice) }
+
+/// As [`open`], with a state that can change later.
+fn follow(state: Rc<RefCell<State>>, theme_choice: egui::Theme) -> (Harness<'static>, Sent) { window(state, theme_choice, 1.0) }
+
+fn window(state: Rc<RefCell<State>>, theme_choice: egui::Theme, scale: f32) -> (Harness<'static>, Sent) {
+    // The words looked for below are English, whatever this computer speaks.
+    state.borrow_mut().settings.language = "en".into();
+    state.borrow_mut().settings.look = if theme_choice == egui::Theme::Dark { tessera::settings::Look::Dark } else { tessera::settings::Look::Light };
+    let sent = Sent::default();
+    let (log, mut interface, mut ready) = (sent.clone(), Interface::new(), false);
+    let mut harness = Harness::builder().with_size([1180.0, 760.0]).with_pixels_per_point(scale).with_theme(theme_choice).allow_missing_glyphs().build_ui(move |ui| {
+        if !ready { theme::install(ui.ctx()); ui.ctx().set_font_providers(vec![std::sync::Arc::new(egui_system_font_provider::SystemFontProvider::new()), std::sync::Arc::new(theme::any_font)]); ready = true; return; }
+        log.borrow_mut().extend(interface.show(ui, &state.borrow()));
+    });
+    harness.run_steps(20);
+    (harness, sent)
+}
+
+/// Goes there as a user does, through what is known about the room.
+fn room_settings(h: &mut Harness) {
+    h.get_by_label("Room info").click();
+    h.run_steps(3);
+    shot(h, "room-info.png");
+    h.get_by_label("Room settings").click();
+    h.run_steps(3);
+}
+
+fn shot(harness: &mut Harness, name: &str) {
+    if let Some(dir) = std::env::var_os("TESSERA_SHOTS") {
+        harness.render().expect("render").save(std::path::Path::new(&dir).join(name)).expect("save");
+    }
+}
+
+#[test]
+fn conversation_in_both_themes() {
+    for (theme, name) in [(egui::Theme::Dark, "dark.png"), (egui::Theme::Light, "light.png")] {
+        let (mut h, _) = open(sample(), theme);
+        h.get_by_label_contains("Saturday work for planting");
+        h.get_by_label("Jonas is typing…");
+        shot(&mut h, name);
+    }
+}
+
+#[test]
+fn enter_sends_and_clears_the_composer() {
+    let (mut h, sent) = open(sample(), egui::Theme::Dark);
+    h.run_steps(1);
+    h.get_all_by_role(egui::accesskit::Role::MultilineTextInput).next().unwrap().focus();
+    h.run_steps(2);
+    h.event(egui::Event::Text("Hello there".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let sent = sent.borrow();
+    let texts: Vec<_> = sent.iter().filter_map(|c| if let Command::Send { text, thread: false, reply_to: None } = c { Some(text.as_str()) } else { None }).collect();
+    assert_eq!(texts, ["Hello there"], "{sent:?}");
+}
+
+#[test]
+fn choosing_a_room_opens_it() {
+    let (mut h, sent) = open(sample(), egui::Theme::Dark);
+    h.get_by_label("Standup").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::OpenRoom(id) if id == "!call")));
+}
+
+#[test]
+fn sign_in_screen() {
+    let (mut h, _) = open(State { screen: Screen::SignedOut, ..State::default() }, egui::Theme::Dark);
+    h.get_by_label("Password");
+    shot(&mut h, "sign-in.png");
+}
+
+#[test]
+fn call_and_verification() {
+    let mut state = sample();
+    let frame = Frame::new(1, 64, 36, (0..64 * 36).flat_map(|i| [(i % 64 * 4) as u8, 120, 160, 255]).collect());
+    let caller = |user: &str| Caller { user_id: user.into(), device_id: "D".into(), connected: true, ..Caller::default() };
+    state.call = Some(Call { room: "!garden".into(), connected: true, mic: true, camera: false, sharing: false, encrypted: true, people: vec![
+        Caller { speaking: true, hand: true, video: Some(std::sync::Arc::new(frame)), ..caller("@jonas:x") }, Caller { muted: true, reaction: Some("🎉".into()), ..caller("@ada:x") }, caller("@mira:x"),
+    ], ..Call::default() });
+    let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
+    shot(&mut h, "call.png");
+    h.get_by_label("Leave call").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::LeaveCall)));
+    state.call = None;
+    state.verify = Some(Verify { who: "your other session".into(), stage: Stage::Compare([("🐶", "Dog"), ("🔑", "Key"), ("🎸", "Guitar"), ("🌵", "Cactus"), ("🚀", "Rocket"), ("🍕", "Pizza"), ("⚓", "Anchor")].map(|(a, b)| (a.into(), b.into())).to_vec()) });
+    let (mut h, sent) = open(state, egui::Theme::Light);
+    shot(&mut h, "verify.png");
+    h.get_by_label("They match").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::CompareResult(true))));
+}
+
+#[test]
+fn formatted_messages() {
+    let mut state = sample();
+    let html = "<p>Plan for <strong>Saturday</strong>, see <a href=\"https://example.org\">the list</a>:</p><ol><li>Dig</li><li>Water <em>gently</em></li></ol><blockquote>Bring gloves</blockquote><pre><code>let beans = 40;</code></pre>";
+    let body = Body::Text { plain: "x".into(), html: Some(html.into()), emote: false, notice: false };
+    state.timeline.rows = vec![Row::Message(Box::new(message(1, "Ada", body)))];
+    let (mut h, _) = open(state, egui::Theme::Dark);
+    h.get_by_label("the list");
+    h.get_by_label("let beans = 40;");
+    shot(&mut h, "rich.png");
+}
+
+#[test]
+fn ringing_and_room_dialogs() {
+    let mut state = sample();
+    state.rooms.iter_mut().find(|r| r.id == "!garden").unwrap().in_call = vec!["@jonas:x".into()];
+    state.ringing = Some(Ring { direct: false, room: "!garden".into(), event_id: "$ring".into(), caller: "Jonas".into(), video: true });
+    state.directory = vec![Listed { address: "#rust:example.org".into(), name: "Rust".into(), topic: "Everything about the language".into(), members: 4210, ..Listed::default() }, Listed { address: "#tea:example.org".into(), name: "Tea".into(), topic: String::new(), members: 1, ..Listed::default() }];
+    let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
+    shot(&mut h, "ringing.png");
+    h.get_by_label("Decline").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::DeclineCall)));
+    room_settings(&mut h);
+    shot(&mut h, "room-settings.png");
+    h.get_by_label("Notifications").click();
+    h.run_steps(2);
+    h.get_by_label("Mentions and keywords").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::SetNotify { level: Notify::Mentions, .. })));
+
+    // Once the caller has gone there is nothing left to answer.
+    state.rooms.iter_mut().for_each(|r| r.in_call.clear());
+    let (mut h, _) = open(state, egui::Theme::Light);
+    assert!(h.query_by_label("Decline").is_none());
+    h.get_by_label("New").click();
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    h.get_by_label("Browse public rooms").click();
+    h.run_steps(3);
+    shot(&mut h, "directory.png");
+    h.get_by_label("4210 members  Everything about the language");
+}
+
+fn write(h: &mut Harness, text: &str) {
+    h.get_all_by_role(egui::accesskit::Role::MultilineTextInput).next().unwrap().focus();
+    h.run_steps(2);
+    h.event(egui::Event::Text(text.into()));
+    h.run_steps(3);
+}
+
+#[test]
+fn suggestions_complete_names_and_commands() {
+    let (mut h, sent) = open(sample(), egui::Theme::Dark);
+    write(&mut h, "Hi @jo");
+    shot(&mut h, "mention.png");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Send { text, .. } if text == "Hi [Jonas](https://matrix.to/#/@jonas:x)")), "{:?}", sent.borrow());
+    write(&mut h, "/topic Beans");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::SetRoomTopic { topic, .. } if topic == "Beans")), "{:?}", sent.borrow());
+    write(&mut h, "/he");
+    h.key_press(egui::Key::Tab);
+    h.run_steps(2);
+    shot(&mut h, "commands.png");
+}
+
+#[test]
+fn settings_pages() {
+    use tessera::{backend::account, settings::Look};
+    let mut state = sample();
+    state.verified = true;
+    state.recovery = Recovery::Enabled;
+    state.account = Account { password: true, ignored: vec!["@spam:x".into()], keywords: vec!["compost".into()], rules: account::RULES.iter().map(|r| (r.0.to_owned(), true)).collect(), ..Account::default() };
+    state.devices = vec![Device { id: "MIRA1".into(), name: "Tessera on Linux".into(), verified: true, current: true, ..Device::default() }, Device { id: "OLD".into(), name: "Old phone".into(), seen_ms: T, ..Device::default() }];
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
+    h.run_steps(3);
+    for (page, marker) in [("Account", "Save name"), ("Sessions", "Old phone"), ("Appearance", "Compact layout"), ("Notifications", "compost"), ("Messages", "Check spelling"), ("Voice and video", "Microphone"), ("Security", "Export keys"), ("About", "Developer mode")] {
+        h.get_all_by_label(page).next().unwrap().click();
+        h.run_steps(3);
+        assert!(h.query_all_by_label(marker).next().is_some(), "{page}: {marker}");
+        shot(&mut h, &format!("settings-{}.png", page.to_lowercase().replace(' ', "-")));
+    }
+    h.get_by_label("Appearance").click();
+    h.run_steps(2);
+    h.get_by_label("Light").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Configure(s) if s.look == Look::Light)));
+    h.get_by_label("Sessions").click();
+    h.run_steps(2);
+    h.get_all_by_label("Sign out").last().unwrap().click();
+    h.run_steps(2);
+    // Nothing happens before the password is given.
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::Account(account::Action::RemoveDevices { .. }))));
+    h.get_by_label("Sign out these sessions?");
+}
+
+#[test]
+fn room_settings_pages() {
+    use tessera::backend::rooms::{Action, LEVELS};
+    let mut state = sample();
+    state.details = Details { room: "!garden".into(), version: "12".into(), join: "invite".into(), history: "shared".into(), mine: 100, levels: LEVELS.iter().map(|l| (l.0.to_owned(), 50)).collect(), aliases: vec!["#garden:x".into()], knocking: vec![MemberRow { user_id: "@kim:x".into(), name: "Kim".into(), ..MemberRow::default() }], widgets: vec![Widget { id: "w".into(), name: "Planting plan".into(), url: "https://plan.example".into(), kind: "m.custom".into(), wait_for_load: true }], ..Details::default() };
+    let (mut h, sent) = open(state, egui::Theme::Light);
+    room_settings(&mut h);
+    for (page, marker) in [("General", "Leave room"), ("Access", "Who can join"), ("Permissions", "Ban people"), ("Moderation", "Let in"), ("Widgets", "Planting plan"), ("Advanced", "Upgrade")] {
+        h.get_by_label(page).click();
+        h.run_steps(3);
+        assert!(h.query_all_by_label(marker).next().is_some(), "{page}: {marker}");
+        shot(&mut h, &format!("room-{}.png", page.to_lowercase()));
+    }
+    h.get_by_label("Access").click();
+    h.run_steps(2);
+    h.get_by_label("Anyone can ask to join").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Room { action: Action::SetJoin(rule), .. } if rule == "knock")));
+}
+
+#[test]
+fn search_and_side_panels() {
+    let mut state = sample();
+    state.search = Search { query: "basil".into(), results: vec![Found { room: "!garden".into(), event_id: "$old".into(), sender: "@ada:x".into(), time_ms: T, text: "Basil needs sun".into() }], running: false };
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run_steps(3);
+    shot(&mut h, "search.png");
+    h.get_all_by_label("Basil needs sun").last().unwrap().click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::OpenAt { event_id, .. } if event_id == "$old")));
+    h.get_by_label("People 12").click();
+    h.run_steps(3);
+    h.get_all_by_label("Ada").last().unwrap();
+    shot(&mut h, "people.png");
+}
+
+#[test]
+fn right_to_left_and_hidden_text() {
+    let mut state = sample();
+    let rich = |plain: &str, html: Option<&str>| Body::Text { plain: plain.into(), html: html.map(Into::into), emote: false, notice: false };
+    state.timeline.rows = [
+        rich("שלום עולם, זה מבחן של Tessera בגרסה 2.0 עם https://example.org בפנים", None),
+        rich("مرحبا بالعالم، هذا اختبار", None),
+        rich("The word שלום means peace, and سلام does too.", None),
+        rich("x", Some("<strong>חזק</strong> ואז <em>נטוי</em> ועוד טקסט ארוך מאוד כדי שהשורה תישבר לשתי שורות לפחות בתוך החלון הזה, כי רק כך אפשר לראות את סדר השורות הנכון ולא הפוך")),
+        rich("x", Some("Ending: <span data-mx-spoiler>the gardener did it</span>, <span data-mx-color=\"#ff8800\">orange</span>")),
+    ].into_iter().enumerate().map(|(i, b)| Row::Message(Box::new(message(i as u64 * 10, "Ada", b)))).collect();
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    shot(&mut h, "directions.png");
+    assert!(h.query_by_label("the gardener did it").is_none());
+    h.get_by_label("Hidden. Click to show.").click();
+    h.run_steps(3);
+    h.get_by_label("the gardener did it");
+    write(&mut h, "שלום עולם, זה one two (מבחן");
+    h.event(egui::Event::Text(")".into()));
+    h.run_steps(3);
+    shot(&mut h, "directions-typed.png");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Send { text, .. } if text == "שלום עולם, זה one two (מבחן)")));
+}
+
+#[test]
+fn attachments_and_previews() {
+    let mut state = sample();
+    let media = |kind, name: &str| Media { kind, source: name.into(), name: name.into(), mime: String::new(), size: 48_000, width: 0, height: 0, duration_ms: 12_000, waveform: (0..60).map(|i| (i as f32 / 5.0).sin().abs()).collect(), thumbnail: None };
+    let mut linked = message(4, "Ada", text("Look: https://example.org/beans"));
+    linked.link = Some("https://example.org/beans".into());
+    state.links.insert("https://example.org/beans".into(), Some(LinkPreview { url: "https://example.org/beans".into(), title: "Growing beans".into(), text: "When to sow and how deep.".into(), site: "Example".into(), image: None }));
+    state.settings.link_previews_encrypted = true;
+    state.timeline.rows = vec![
+        Row::Message(Box::new(message(1, "Ada", Body::Media { media: media(Attachment::Voice, "voice.ogg"), caption: None }))),
+        Row::Message(Box::new(message(2, "Jonas", Body::Media { media: media(Attachment::Video, "greenhouse.mp4"), caption: Some("Finally done".into()) }))),
+        Row::Message(Box::new(message(3, "Mira", Body::Location { text: "The allotment".into(), geo: "geo:52.2297,21.0122;u=10".into() }))),
+        Row::Message(Box::new(linked)),
+    ];
+    let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
+    shot(&mut h, "attachments.png");
+    h.get_by_label("Growing beans");
+    h.get_all_by_label("Play").next().unwrap().click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Play(m) if m.name == "voice.ogg")));
+    // A click on the text opens the menu of the message, on a link that of the link.
+    h.get_by_label("The allotment").click_secondary();
+    h.run_steps(3);
+    shot(&mut h, "message-menu.png");
+    h.get_by_label("Forward");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    h.get_all_by_label("https://example.org/beans").next().unwrap().click_secondary();
+    h.run_steps(3);
+    shot(&mut h, "link-menu.png");
+    assert!(h.query_by_label("Forward").is_none(), "the message's menu opened");
+    h.get_by_label("Copy link");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    // In encrypted rooms the server only hears of links if the user wants it.
+    state.settings.link_previews_encrypted = false;
+    state.links.clear();
+    let (h, sent) = open(state, egui::Theme::Dark);
+    assert!(h.query_by_label("Growing beans").is_none() && !sent.borrow().iter().any(|c| matches!(c, Command::PreviewLink(_))));
+}
+
+#[test]
+fn registration() {
+    let state = State { screen: Screen::SignedOut, sign_up: Some(SignUp::Token), ..State::default() };
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    h.get_by_label("Create an account").click();
+    h.run_steps(3);
+    // The answer for another server isn't used.
+    assert!(h.query_by_label("Registration token").is_none());
+    h.get_by_label("Continue").click();
+    h.run_steps(3);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::LookUp(s) if s == "matrix.org")));
+    h.get_by_label("Registration token");
+    shot(&mut h, "register.png");
+}
+
+#[test]
+fn direct_calls_and_spotlight() {
+    let mut state = sample();
+    state.rooms[1].members = 2;
+    state.ringing = Some(Ring { direct: true, room: "!jonas".into(), event_id: "call".into(), caller: "Jonas".into(), video: false });
+    let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
+    h.get_by_label("Answer").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::AnswerDirectCall)));
+    state.ringing = None;
+    let caller = |user: &str| Caller { user_id: user.into(), device_id: "D".into(), connected: true, ..Caller::default() };
+    state.call = Some(Call { room: "!garden".into(), connected: true, mic: true, encrypted: true, people: vec![caller("@jonas:x"), caller("@ada:x"), caller("@mira:x")], ..Call::default() });
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    h.get_by_label("Raise hand").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::RaiseHand(true))));
+    h.get_by_label("Focus on one").click();
+    h.run_steps(3);
+    shot(&mut h, "spotlight.png");
+}
+
+#[test]
+fn long_conversations_only_draw_what_is_in_sight() {
+    let mut state = sample();
+    state.timeline.rows = (0..3_000).map(|n| Row::Message(Box::new(message(n, if n / 7 % 2 == 0 { "Ada" } else { "Jonas" }, text(&format!("line {n}{}", " and more words".repeat((n % 40) as usize))))))).collect();
+    let (mut h, _) = open(state, egui::Theme::Dark);
+    h.run_steps(4);
+    // The newest one is there, and the oldest isn't.
+    assert!(h.query_by_label_contains("line 2999").is_some());
+    assert!(h.query_by_label("line 0").is_none());
+    let begun = std::time::Instant::now();
+    h.run_steps(10);
+    let each = begun.elapsed() / 10;
+    println!("{each:?} for each picture");
+    // Drawing all of them takes about half a second in a test build.
+    assert!(each.as_millis() < 120, "{each:?}");
+    // Up to the start and back down.
+    h.get_by_label_contains("line 2999").hover();
+    for _ in 0..3 { h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, 1.0e6), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel }); h.run_steps(20); }
+    assert!(h.query_by_label("line 0").is_some() && h.query_by_label_contains("line 2999").is_none());
+}
+
+#[test]
+fn drafts_stay_with_their_conversation() {
+    let state = Rc::new(RefCell::new(sample()));
+    let (mut h, sent) = follow(state.clone(), egui::Theme::Dark);
+    write(&mut h, "half a thought");
+    h.run_steps(2);
+    let go = |h: &mut Harness, room: &str, draft: Option<&str>| { { let mut s = state.borrow_mut(); s.timeline.room = room.into(); s.timeline.draft = draft.map(Into::into); } h.run_steps(3); };
+    go(&mut h, "!jonas", Some("see [Ada](https://matrix.to/#/@ada:x) there"));
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Draft { room, text } if room == "!garden" && text == "half a thought")));
+    // Written before the last restart, with a person in it.
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Send { text, .. } if text == "see [Ada](https://matrix.to/#/@ada:x) there")));
+    go(&mut h, "!garden", None);
+    // Sent, so the kept one is forgotten.
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Draft { room, text } if room == "!jonas" && text.is_empty())));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Send { text, .. } if text == "half a thought")));
+}
+
+#[test]
+fn warnings_about_identities_and_sessions() {
+    let mut state = sample();
+    state.new_devices = vec![Device { id: "NEWONE".into(), name: "Unknown phone".into(), ..Device::default() }];
+    state.changed = vec![Changed { user_id: "@ada:x".into(), name: "Ada".into(), verified: true }];
+    let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
+    shot(&mut h, "warnings.png");
+    write(&mut h, "a secret");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(2);
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::Send { .. })), "nothing is sent to someone who may be somebody else");
+    h.get_by_label("Go on without verification").click();
+    h.get_by_label("Yes, that was me").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::AcceptIdentity(u) if u == "@ada:x")) && sent.borrow().iter().any(|c| matches!(c, Command::AcceptSessions)));
+
+    state.locked = true;
+    let (mut h, sent) = open(state.clone(), egui::Theme::Light);
+    shot(&mut h, "locked.png");
+    h.get_by_label("Continue in browser").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::SignInAgain(p) if p.is_empty())));
+
+    state.locked = false;
+    state.history = Some(vec![(T, "first words".into()), (T + 60_000, "better words".into())]);
+    let (mut h, _) = open(state, egui::Theme::Dark);
+    shot(&mut h, "history.png");
+    h.get_by_label("first words");
+}
+
+#[test]
+fn calls_ask_for_pictures_in_the_size_they_have() {
+    let mut state = sample();
+    let caller = |user: &str| Caller { user_id: user.into(), device_id: "D".into(), connected: true, ..Caller::default() };
+    state.call = Some(Call { room: "!garden".into(), connected: true, mic: true, encrypted: true, screens: vec![("s1".into(), "Left screen".into())], people: vec![Caller { open: true, ..caller("@jonas:x") }, Caller { silenced: true, ..caller("@ada:x") }, caller("@mira:x")], ..Call::default() });
+    let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
+    shot(&mut h, "call-warning.png");
+    let sizes = |sent: &Sent| sent.borrow().iter().filter_map(|c| if let Command::CallView(v) = c { Some(v.clone()) } else { None }).collect::<Vec<_>>();
+    let told = sizes(&sent);
+    assert!(told.last().is_some_and(|v| v.len() == 3 && v.values().all(|w| *w >= 160 && w % 160 == 0)), "{told:?}");
+    h.run_steps(5);
+    assert_eq!(sizes(&sent).len(), told.len(), "nothing changed");
+    h.get_by_label("Share screen").click();
+    h.run_steps(3);
+    h.get_by_label("Left screen").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::ShareFrom(s) if s == "s1")));
+    // In another conversation only a small window is left of it.
+    state.timeline.room = "!jonas".into();
+    let (_h, sent) = open(state, egui::Theme::Dark);
+    assert!(sizes(&sent).last().is_some_and(|v| v.len() == 1 && v.values().all(|w| *w <= 480)));
+}
+
+#[test]
+fn small_windows_keep_the_name_of_the_room() {
+    let (mut h, _) = open(sample(), egui::Theme::Dark);
+    h.set_size(egui::vec2(720.0, 480.0));
+    h.run_steps(5);
+    shot(&mut h, "small.png");
+    // It is in the list too, further to the left.
+    let name = h.get_all_by_label("Garden plans").map(|n| n.rect()).max_by(|a, b| a.left().total_cmp(&b.left())).unwrap();
+    let call = h.get_by_label("Video call").rect();
+    assert!(name.width() > 60.0 && name.right() <= call.left(), "{name:?} {call:?}");
+    h.get_by_label("Room info").click();
+    h.run_steps(3);
+    shot(&mut h, "small-info.png");
+    h.get_by_label("People 12").click();
+    h.run_steps(3);
+    shot(&mut h, "small-people.png");
+    // The list has all the room, and the conversation comes back afterwards.
+    assert!(h.query_by_label("Moderator").is_some());
+    assert_eq!(h.query_all_by_role(egui::accesskit::Role::MultilineTextInput).count(), 0);
+    h.get_by_label("Close").click();
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_role(egui::accesskit::Role::MultilineTextInput).count(), 1);
+}
+
+/// Hills in the evening, so the pictures for the README need no real photo.
+fn hills(width: u32, height: u32) -> Frame {
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| [0, 1, 2].map(|i| a[i] + (b[i] - a[i]) * t.clamp(0.0, 1.0));
+    let ridges = [(0.50, 0.050, 5.0, 0.4, [146.0, 108.0, 142.0]), (0.62, 0.045, 7.0, 2.1, [98.0, 84.0, 128.0]), (0.75, 0.050, 4.0, 4.0, [52.0, 72.0, 92.0]), (0.88, 0.035, 9.0, 1.2, [24.0, 48.0, 56.0])];
+    let pixels = (0..height).flat_map(|y| (0..width).map(move |x| (x as f32 / width as f32, y as f32 / height as f32))).flat_map(|(x, y)| {
+        let mut colour = mix([72.0, 82.0, 148.0], [252.0, 186.0, 124.0], y * 1.9);
+        let sun = ((x - 0.68) * width as f32 / height as f32).hypot(y - 0.36);
+        colour = mix(colour, [255.0, 240.0, 206.0], ((0.085 - sun) * height as f32).clamp(0.0, 1.0).max((0.42 - sun) * 0.9));
+        for (base, high, often, shift, of) in ridges {
+            let top = base + high * ((x * often + shift).sin() + 0.45 * (x * often * 2.7 + shift * 3.0).sin());
+            colour = mix(colour, mix(of, [250.0, 190.0, 150.0], (0.30 - (y - top)) * 0.35), (y - top) * height as f32);
+        }
+        [colour[0] as u8, colour[1] as u8, colour[2] as u8, 255]
+    }).collect();
+    Frame::new(1, width, height, pixels)
+}
+
+/// A finer picture than the other tests need, without the margin of the test window.
+fn portrait(state: State, theme_choice: egui::Theme, press: &[&str]) -> image::RgbaImage {
+    let (mut h, _) = window(Rc::new(RefCell::new(state)), theme_choice, 1.5);
+    // Fonts for letters and emoji come in over several rounds.
+    h.run_steps(20);
+    for label in press { h.get_by_label(label).click(); h.run_steps(5); }
+    // Nothing stays lit up under the pointer.
+    h.event(egui::Event::PointerGone);
+    h.run_steps(20);
+    let mut whole = h.render().expect("render");
+    let edge = 12;
+    let (width, height) = (whole.width() - 2 * edge, whole.height() - 2 * edge);
+    image::imageops::crop(&mut whole, edge, edge, width, height).to_image()
+}
+
+/// Makes the pictures in the README: `cargo test --test screens -- --ignored pictures_for_the_readme`.
+/// The people and what they say are made up.
+#[test]
+#[ignore = "writes to docs"]
+fn pictures_for_the_readme() {
+    let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs");
+    std::fs::create_dir_all(&docs).unwrap();
+    let mut state = sample();
+    state.verified = true;
+    state.recovery = Recovery::Enabled;
+    state.timeline.typing.clear();
+    state.rooms[0].members = 4;
+    state.members.push(MemberRow { user_id: "@noor:x".into(), name: "Noor".into(), ..MemberRow::default() });
+    let photo = Media { kind: Attachment::Image, source: "hills".into(), name: "evening.jpg".into(), mime: "image/jpeg".into(), size: 2_400_000, width: 960, height: 540, duration_ms: 0, waveform: vec![], thumbnail: None };
+    state.pictures.insert("hills".into(), Picture::Ready(std::sync::Arc::new(hills(960, 540))));
+    state.rooms[0].preview = "Ada: Saturday it is!".into();
+    state.rooms.insert(3, RoomRow { id: "!hike".into(), name: "Autumn hike".into(), preview: "Jonas: evening.jpg".into(), time_ms: T, members: 5, encrypted: true, ..RoomRow::default() });
+    let mut shown = message(1, "Jonas", Body::Media { media: photo, caption: Some("The view from the allotment last night".into()) });
+    shown.reactions = vec![Reaction { key: "😍".into(), count: 4, mine: true, who: vec![] }, Reaction { key: "🌄".into(), count: 2, mine: false, who: vec![] }];
+    let mut answer = message(3, "Mira", text("Beautiful! Does Saturday work for planting?"));
+    answer.reply = Some(Reply { event_id: "$event1".into(), sender: "Jonas".into(), text: "The view from the allotment last night".into() });
+    answer.read_by = vec!["@jonas:x".into(), "@ada:x".into()];
+    state.timeline.rows = vec![Row::Day(T), Row::Message(Box::new(shown)), Row::Message(Box::new(answer)), Row::Message(Box::new(message(4, "Ada", text("Saturday it is! I'll bring the beans and the good shovel 🌱"))))];
+    portrait(state.clone(), egui::Theme::Dark, &[]).save(docs.join("conversation.png")).unwrap();
+
+    let html = "<p>Plan for <strong>Saturday</strong>:</p><ol><li>Dig the two beds by the fence</li><li>Plant beans and tomatoes</li><li>Water <em>gently</em></li></ol><pre><code class=\"language-rust\">let beans = 40;\nlet rows = beans / 8; // five each</code></pre>";
+    let mut plan = message(1, "Ada", Body::Text { plain: "Plan".into(), html: Some(html.into()), emote: false, notice: false });
+    plan.reactions = vec![Reaction { key: "👍".into(), count: 5, mine: true, who: vec![] }];
+    let mut light = state.clone();
+    let poll = sample().timeline.rows.into_iter().find(|r| matches!(r, Row::Message(m) if matches!(m.body, Body::Poll(_)))).unwrap();
+    light.timeline.rows = vec![Row::Day(T), Row::Message(Box::new(plan)), poll, Row::Message(Box::new(message(6, "Mira", text("By the fence, they need something to climb"))))];
+    let page = portrait(light, egui::Theme::Light, &["People 4"]);
+    page.save(docs.join("light.png")).unwrap();
+
+    let screen = Frame::new(2, page.width(), page.height(), page.into_raw());
+    let caller = |user: &str| Caller { user_id: user.into(), device_id: "D".into(), connected: true, ..Caller::default() };
+    state.call = Some(Call { room: "!garden".into(), connected: true, mic: true, encrypted: true, people: vec![
+        Caller { speaking: true, screen: Some(std::sync::Arc::new(screen)), ..caller("@ada:x") }, Caller { hand: true, ..caller("@jonas:x") },
+        Caller { muted: true, reaction: Some("🎉".into()), ..caller("@noor:x") }, caller("@mira:x"),
+    ], ..Call::default() });
+    portrait(state, egui::Theme::Dark, &["Focus on one", "Fill the window"]).save(docs.join("call.png")).unwrap();
+}
+
+#[test]
+fn messages_can_look_in_three_ways() {
+    let mut state = sample();
+    state.settings.view.maths = true;
+    let html = |h: &str| Body::Text { plain: "formatted".into(), html: Some(h.into()), emote: false, notice: false };
+    let code: String = (1..=30).map(|n| format!("let line{n} = {n};\n")).collect();
+    state.timeline.rows.extend([
+        message(7, "Mira", html("The area is <span data-mx-maths=\"\\frac{\\pi r^2}{2}\">x</span> each")),
+        message(8, "Ada", html(&format!("<pre><code class=\"language-rust\">{code}</code></pre>"))),
+        message(9, "Mira", text("🎉🌱")),
+    ].map(|m| Row::Message(Box::new(m))));
+    for (layout, name) in [(tessera::settings::Layout::Modern, "layout-modern.png"), (tessera::settings::Layout::Bubbles, "layout-bubbles.png"), (tessera::settings::Layout::Irc, "layout-irc.png")] {
+        state.settings.view.layout = layout;
+        let (mut h, _) = open(state.clone(), if layout == tessera::settings::Layout::Irc { egui::Theme::Light } else { egui::Theme::Dark });
+        h.run_steps(6);
+        shot(&mut h, name);
+        h.get_by_label("Show all lines").click();
+        h.run_steps(3);
+        h.get_by_label("Show less");
+    }
+}
+
+#[test]
+fn the_new_choices_are_offered() {
+    let (mut h, sent) = open(sample(), egui::Theme::Dark);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
+    h.run_steps(3);
+    for (tab, picture) in [("Appearance", "settings-look.png"), ("Messages", "settings-messages.png"), ("Security", "settings-security.png")] {
+        h.get_all_by_label(tab).next().unwrap().click();
+        h.run_steps(3);
+        shot(&mut h, picture);
+        if tab == "Appearance" { h.get_by_label("High contrast").click(); h.run_steps(2); }
+        if tab == "Messages" { h.get_by_label("Offer polls").click(); h.run_steps(2); }
+    }
+    let changed: Vec<_> = sent.borrow().iter().filter_map(|c| if let Command::Configure(s) = c { Some(s.clone()) } else { None }).collect();
+    assert!(changed.iter().any(|s| s.colours == theme::CONTRAST) && changed.iter().any(|s| !s.writing.polls));
+}
+
+#[test]
+fn unwanted_senders_and_strangers() {
+    let mut state = sample();
+    state.common.banned = vec![Banned { what: "@jon*:x".into(), server: false, reason: "spam".into(), list: "!l:x".into() }];
+    state.unsure = Some(("!garden".into(), "@nobody:x".into()));
+    state.update = Some(("9.9.9".into(), "https://example.org".into()));
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    shot(&mut h, "hidden-senders.png");
+    assert_eq!(h.query_all_by_label("Show anyway").count(), 2);
+    h.query_all_by_label("Show anyway").next().unwrap().click();
+    h.run_steps(3);
+    assert_eq!(h.query_all_by_label("Show anyway").count(), 1);
+    h.get_by_label("Invite anyway").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::InviteAnyway(true))));
+}
+
+#[test]
+fn pictures_from_packs_go_into_the_text() {
+    let mut state = sample();
+    state.stickers = vec![Sticker { name: "Cat".into(), code: "cat".into(), source: "mxc://x/cat".into(), pack: "Pets".into(), alone: false, inline: true }];
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    h.get_by_label("Emoji").click();
+    h.run_steps(3);
+    shot(&mut h, "own-emoji.png");
+    h.get_by_label("cat").click();
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let sent = sent.borrow();
+    let text = sent.iter().find_map(|c| if let Command::Send { text, .. } = c { Some(text.clone()) } else { None }).unwrap();
+    assert!(text.contains("<img data-mx-emoticon") && text.contains("src=\"mxc://x/cat\"") && tessera::links::readable(&text) == ":cat:", "{text}");
+}
+
+#[test]
+fn calls_float_hold_and_have_their_own_rooms() {
+    let mut state = sample();
+    state.rooms[3].video = true;
+    state.timeline.room = "!call".into();
+    let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
+    shot(&mut h, "video-room.png");
+    h.get_by_label("Join with video").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::StartCall { room, video: true } if room == "!call")));
+    let caller = |user: &str| Caller { user_id: user.into(), device_id: "D".into(), connected: true, open: true, ..Caller::default() };
+    state.call = Some(Call { room: "!call".into(), connected: true, mic: true, people: vec![caller("@jonas:x"), caller("@mira:x")], ..Call::default() });
+    let (mut h, _) = open(state.clone(), egui::Theme::Dark);
+    shot(&mut h, "video-room-joined.png");
+    state.timeline.room = "!garden".into();
+    let (mut h, sent) = open(state, egui::Theme::Light);
+    h.run_steps(4);
+    shot(&mut h, "floating-call.png");
+    h.get_by_label("Leave call").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::LeaveCall)));
+}
+
+#[test]
+fn files_polls_and_searches() {
+    let mut state = sample();
+    let media = Media { kind: Attachment::File, source: "s".into(), name: "plan.pdf".into(), mime: "application/pdf".into(), size: 9_000, width: 0, height: 0, duration_ms: 0, waveform: vec![], thumbnail: None };
+    state.timeline.rows.push(Row::Message(Box::new(message(7, "Ada", Body::Media { media: media.clone(), caption: None }))));
+    state.settings.searches = vec!["tomatoes".into()];
+    state.polls = Some(("!garden".into(), vec![PastPoll { event_id: "$p".into(), question: "Which day?".into(), sender: "Ada".into(), time_ms: T, closed: true }], false));
+    let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
+    h.get_by_label("Read").click();
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
+    h.run_steps(3);
+    h.get_by_label("tomatoes").click();
+    h.run_steps(2);
+    shot(&mut h, "recent-searches.png");
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Read { page: 0, .. })) && sent.borrow().iter().any(|c| matches!(c, Command::Search { query, .. } if query == "tomatoes")));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Period);
+    h.run_steps(2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Period);
+    h.run_steps(2);
+    h.get_by_label("Polls").click();
+    h.run_steps(3);
+    shot(&mut h, "polls.png");
+    h.get_by_role_and_label(egui::accesskit::Role::Button, "Which day?").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::OpenAt { event_id, .. } if event_id == "$p")));
+    state.reading = Some(Reading { media, page: 0, pages: 3, picture: Some(std::sync::Arc::new(Frame::new(1, 300, 400, vec![255; 300 * 400 * 4]))), failed: None });
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    shot(&mut h, "pdf.png");
+    h.get_by_label("Next page").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Read { page: 1, .. })));
+}

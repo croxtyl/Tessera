@@ -1,0 +1,4 @@
+# The prebuilt WebRTC library is made for the static C runtime. It also saves
+# people from having to install Microsoft's.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

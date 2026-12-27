@@ -1,0 +1,835 @@
+Link copied	Enlace copiado
+You asked to join. Someone in the room has to let you in.	Has pedido entrar. Alguien de la sala tiene que dejarte pasar.
+New message	Mensaje nuevo
+Open	Abrir
+{} is calling	{} está llamando
+Open Tessera	Abrir Tessera
+Quit	Salir
+There's no such command. Type // to send a message that starts with a slash.	Ese comando no existe. Escribe // para enviar un mensaje que empiece con una barra.
+People have addresses like @name:server.	Las personas tienen direcciones como @nombre:servidor.
+[Spoiler]	[Spoiler]
+Custom widget	Widget propio
+In a call: {}	En una llamada: {}
+Mute	Silenciar
+Unmute	Activar micrófono
+Leave call	Salir de la llamada
+Stop camera	Apagar cámara
+Start camera	Encender cámara
+Stop sharing	Dejar de compartir
+Share screen	Compartir pantalla
+Lower hand	Bajar la mano
+Raise hand	Levantar la mano
+React	Reaccionar
+Devices	Dispositivos
+Microphone	Micrófono
+Speaker	Altavoz
+Camera	Cámara
+Like the system	Como el sistema
+Show everyone	Mostrar a todos
+Focus on one	Destacar a una persona
+Show the conversation	Mostrar la conversación
+Fill the window	Llenar la ventana
+Ringing…	Sonando…
+Connecting…	Conectando…
+End-to-end encrypted	Cifrado de extremo a extremo
+Not end-to-end encrypted	Sin cifrado de extremo a extremo
+, connecting	, conectando
+, waiting for key	, esperando la clave
+, muted	, en silencio
+{}'s screen	Pantalla de {}
+Video call	Videollamada
+Voice call	Llamada de voz
+Answer	Contestar
+Decline	Rechazar
+Notify everyone	Avisar a todos
+Editing your message	Editando tu mensaje
+Replying to {}	Respondiendo a {}
+Cancel	Cancelar
+File	Archivo
+Poll	Encuesta
+Location	Ubicación
+Sticker	Sticker
+Add	Añadir
+It's correct	Es correcto
+Put the cursor on an underlined word to correct it.	Pon el cursor en una palabra subrayada para corregirla.
+Emoji	Emoji
+Record a voice message	Grabar un mensaje de voz
+Send	Enviar
+Discard	Descartar
+Name or address like @name:server	Nombre o dirección como @nombre:servidor
+New direct message	Mensaje directo nuevo
+Start chat	Iniciar chat
+Invite someone	Invitar a alguien
+Invite	Invitar
+Copy link	Copiar enlace
+Join a room	Unirse a una sala
+Address like #room:server	Dirección como #sala:servidor
+Join	Unirse
+Ask to join	Pedir entrar
+For rooms where someone has to let you in.	Para salas donde alguien tiene que dejarte pasar.
+New space	Espacio nuevo
+New room	Sala nueva
+Name	Nombre
+What's it about? (optional)	¿De qué trata? (opcional)
+End-to-end encrypted (can't be turned off later)	Cifrado de extremo a extremo (no se puede desactivar después)
+Anyone can find and join	Cualquiera puede encontrarla y unirse
+Create	Crear
+Public rooms	Salas públicas
+Search by name or topic	Buscar por nombre o tema
+On another server (optional)	En otro servidor (opcional)
+Search	Buscar
+Rooms in this space	Salas de este espacio
+Add a room	Añadir una sala
+Take out a room	Quitar una sala
+Go to a date	Ir a una fecha
+Year-month-day, like 2026-05-31	Año-mes-día, como 2026-05-31
+Go	Ir
+Leave this room?	¿Salir de esta sala?
+You may need an invitation to come back.	Puede que necesites una invitación para volver.
+Leave	Salir
+Delete this message?	¿Eliminar este mensaje?
+It will be removed for everyone in the room.	Se eliminará para todos en la sala.
+Delete	Eliminar
+Open chat: {}	Abrir chat: {}
+Change this role?	¿Cambiar este rol?
+{} becomes: {}	{} pasa a ser: {}
+Member	Miembro
+You're giving up your own permissions. Only someone else can give them back.	Vas a renunciar a tus propios permisos. Solo otra persona puede devolvértelos.
+Admins can't be demoted by other admins.	Los administradores no pueden degradar a otros administradores.
+Change	Cambiar
+Ban from room	Vetar de la sala
+Remove from room	Expulsar de la sala
+Reason (optional)	Motivo (opcional)
+Ban	Vetar
+Remove	Quitar
+Delete their recent messages?	¿Eliminar sus mensajes recientes?
+Everything {} wrote here recently is removed for everyone.	Todo lo que {} escribió aquí recientemente se elimina para todos.
+Forward to	Reenviar a
+Find a conversation	Buscar una conversación
+Report this message	Denunciar este mensaje
+Report this room	Denunciar esta sala
+The report goes to the people who run your homeserver.	La denuncia llega a quienes administran tu servidor.
+What's wrong with it?	¿Qué tiene de malo?
+Send report	Enviar denuncia
+Save	Guardar
+Send this file?	¿Enviar este archivo?
+Send these files?	¿Enviar estos archivos?
+Caption (optional)	Texto (opcional)
+New poll	Encuesta nueva
+Question	Pregunta
+Answer {}	Respuesta {}
+Add an answer	Añadir una respuesta
+Allow several answers	Permitir varias respuestas
+Hide results until the poll ends	Ocultar resultados hasta que termine
+Start poll	Iniciar encuesta
+Share a location	Compartir una ubicación
+Latitude and longitude, like 52.2297, 21.0122	Latitud y longitud, como 52.2297, 21.0122
+What's there? (optional)	¿Qué hay ahí? (opcional)
+Stickers	Stickers
+There are no sticker packs in this room or your account.	No hay paquetes de stickers en esta sala ni en tu cuenta.
+Export conversation	Exportar conversación
+The file won't be encrypted, so keep it somewhere safe.	El archivo no estará cifrado, así que guárdalo en un lugar seguro.
+Web page	Página web
+Plain text	Texto sin formato
+Include pictures and files	Incluir imágenes y archivos
+Choose where to save	Elegir dónde guardar
+Commands and shortcuts	Comandos y atajos
+Search messages	Buscar mensajes
+Settings	Ajustes
+Previous or next conversation	Conversación anterior o siguiente
+Edit your last message	Editar tu último mensaje
+New line	Línea nueva
+Developer tools	Herramientas de desarrollo
+Show the state of this room	Mostrar el estado de esta sala
+Send a custom event	Enviar un evento propio
+Event type	Tipo de evento
+Room state	Estado de la sala
+State key	Clave de estado
+This isn't a valid JSON object.	No es un objeto JSON válido.
+Close	Cerrar
+1 member	1 miembro
+{} members	{} miembros
+Space	Espacio
+No rooms found	No se encontraron salas
+Copy	Copiar
+Allow “{}”?	¿Permitir «{}»?
+This widget would like to:	Este widget quiere:
+Allow	Permitir
+Don't allow	No permitir
+Smileys	Caritas
+People	Personas
+Nature	Naturaleza
+Food	Comida
+Places	Lugares
+Activities	Actividades
+Objects	Objetos
+Symbols	Símbolos
+Flags	Banderas
+Search emoji	Buscar emoji
+No emoji found	No se encontraron emojis
+Recent	Recientes
+You're reading older messages.	Estás leyendo mensajes antiguos.
+Go to the newest	Ir a los más recientes
+Load older messages	Cargar mensajes anteriores
+This is where the conversation begins	Aquí empieza la conversación
+New	Nuevo
+Load newer messages	Cargar mensajes más recientes
+Reply to an earlier message	Respuesta a un mensaje anterior
+reply in thread	respuesta en el hilo
+replies in thread	respuestas en el hilo
+Edited	Editado
+Sending…	Enviando…
+Not sent	No enviado
+Try again	Reintentar
+Seen by {}	Visto por {}
+Unverified	Sin verificar
+More	Más
+Reply in thread	Responder en un hilo
+Reply	Responder
+Edit	Editar
+End poll	Terminar encuesta
+Forward	Reenviar
+Copy text	Copiar texto
+Unpin	Desfijar
+Pin	Fijar
+View source	Ver código fuente
+Report	Denunciar
+Open map	Abrir mapa
+Poll closed	Encuesta terminada
+Results are shown when the poll ends	Los resultados se muestran al terminar
+Message deleted	Mensaje eliminado
+Can't decrypt this message yet. Its key hasn't reached this session.	Todavía no se puede descifrar este mensaje. Su clave no ha llegado a esta sesión.
+Show picture ({})	Mostrar imagen ({})
+Image	Imagen
+Video	Vídeo
+Audio	Audio
+Voice message	Mensaje de voz
+Pause	Pausar
+Play	Reproducir
+Speed	Velocidad
+Stop	Detener
+Create an account	Crear una cuenta
+Sign in to Matrix	Iniciar sesión en Matrix
+Pick the homeserver that will keep your account.	Elige el servidor que guardará tu cuenta.
+Use an account from any homeserver.	Usa una cuenta de cualquier servidor.
+Homeserver	Servidor
+Asking the server…	Consultando al servidor…
+Continue	Continuar
+This server creates accounts on its website.	Este servidor crea las cuentas en su sitio web.
+Continue in browser	Continuar en el navegador
+Username	Usuario
+Password	Contraseña
+Registration token	Código de registro
+By continuing you accept:	Al continuar aceptas:
+Use at least 8 characters.	Usa al menos 8 caracteres.
+Creating your account…	Creando tu cuenta…
+Create account	Crear cuenta
+I already have an account	Ya tengo una cuenta
+Signing in…	Iniciando sesión…
+Sign in	Iniciar sesión
+Dismiss	Descartar
+You're offline. Messages will be sent when the connection returns.	Estás sin conexión. Los mensajes se enviarán cuando vuelva.
+Pick a conversation to start reading	Elige una conversación para empezar a leer
+You've been invited to this room.	Te han invitado a esta sala.
+Accept	Aceptar
+Take back the request	Retirar la solicitud
+Thread	Hilo
+Direct message	Mensaje directo
+Room	Sala
+Browse public rooms	Explorar salas públicas
+Join by address	Unirse por dirección
+Unread	Sin leer
+Rooms	Salas
+Invites	Invitaciones
+In call: {}	En llamada: {}
+Remove from favourites	Quitar de favoritos
+Add to favourites	Añadir a favoritos
+Normal priority	Prioridad normal
+Low priority	Prioridad baja
+Clear unread mark	Quitar marca de no leído
+Mark as unread	Marcar como no leído
+Notify me about	Avisarme de
+Pinned messages	Mensajes fijados
+Threads	Hilos
+Join call ({})	Unirse a la llamada ({})
+Direct call	Llamada directa
+Connects the two of you without a call server. Works with older apps.	Os conecta sin servidor de llamadas. Funciona con aplicaciones antiguas.
+Not encrypted	Sin cifrar
+Save your recovery key	Guarda tu clave de recuperación
+It unlocks your messages if you lose every session. It won't be shown again, so keep it somewhere safe.	Desbloquea tus mensajes si pierdes todas las sesiones. No se volverá a mostrar, así que guárdala en un lugar seguro.
+I've saved it	Ya la guardé
+Verification	Verificación
+{} wants to verify with you.	{} quiere verificarse contigo.
+Start	Empezar
+Waiting for {}…	Esperando a {}…
+Check that the other screen shows the same, in the same order.	Comprueba que la otra pantalla muestra lo mismo y en el mismo orden.
+They match	Coinciden
+They're different	Son diferentes
+Verified with {}.	Verificado con {}.
+Verification stopped: {}	Verificación detenida: {}
+{} is typing…	{} está escribiendo…
+{} and {} are typing…	{} y {} están escribiendo…
+{} and {} others are typing…	{} y {} más están escribiendo…
+Account	Cuenta
+Sessions	Sesiones
+Appearance	Apariencia
+Notifications	Notificaciones
+Messages	Mensajes
+Voice and video	Voz y vídeo
+Security	Seguridad
+About	Acerca de
+Show notifications on this computer	Mostrar notificaciones en este ordenador
+Include the message	Incluir el mensaje
+Play sounds	Reproducir sonidos
+For the whole account	Para toda la cuenta
+Keywords	Palabras clave
+Messages with these words count as mentions.	Los mensajes con estas palabras cuentan como menciones.
+Version	Versión
+Session	Sesión
+Developer mode	Modo de desarrollo
+Change picture	Cambiar imagen
+Remove picture	Quitar imagen
+Display name	Nombre visible
+Save name	Guardar nombre
+Status	Estado
+Set status	Poner estado
+Email addresses and phone numbers	Correos y números de teléfono
+Your server manages this account on its website.	Tu servidor gestiona esta cuenta en su sitio web.
+Manage account	Gestionar cuenta
+Change password	Cambiar contraseña
+Current password	Contraseña actual
+New password	Contraseña nueva
+New password again	Repite la contraseña nueva
+The new passwords differ.	Las contraseñas nuevas no coinciden.
+Signing out removes this session's keys. Without a recovery key, older encrypted messages may become unreadable.	Al cerrar sesión se eliminan las claves de esta sesión. Sin clave de recuperación, los mensajes cifrados antiguos podrían quedar ilegibles.
+Sign out	Cerrar sesión
+Delete account	Eliminar cuenta
+Sign out selected ({})	Cerrar las seleccionadas ({})
+This session	Esta sesión
+Verified	Verificada
+Not verified	Sin verificar
+Last active {}	Última actividad {}
+Rename	Cambiar nombre
+Verify	Verificar
+Sign out these sessions?	¿Cerrar estas sesiones?
+They lose access to your account right away.	Pierden el acceso a tu cuenta de inmediato.
+Delete your account?	¿Eliminar tu cuenta?
+This can't be undone. You leave every room and nobody can use your address again.	No se puede deshacer. Sales de todas las salas y nadie podrá volver a usar tu dirección.
+Reset your identity?	¿Restablecer tu identidad?
+Everyone will have to verify you again, and messages only stored in your backup are lost. Only do this if you lost every other session and your recovery key.	Todos tendrán que volver a verificarte y se perderán los mensajes que solo estén en tu copia de seguridad. Hazlo solo si perdiste las demás sesiones y la clave de recuperación.
+Reset	Restablecer
+Also hide my messages from people who join later	Ocultar también mis mensajes a quienes se unan después
+I understand that my account will be gone	Entiendo que mi cuenta desaparecerá
+Your password	Tu contraseña
+Theme	Tema
+Dark	Oscuro
+Light	Claro
+Size	Tamaño
+Language	Idioma
+Compact layout	Vista compacta
+24-hour clock	Reloj de 24 horas
+Show an icon in the tray and keep running when the window closes	Mostrar un icono en la bandeja y seguir funcionando al cerrar la ventana
+Start with the computer	Iniciar con el ordenador
+Enter sends the message (otherwise Ctrl+Enter)	Intro envía el mensaje (si no, Ctrl+Intro)
+Format messages with Markdown	Dar formato con Markdown
+Show when people join, leave or change something	Mostrar cuando alguien entra, sale o cambia algo
+Load pictures automatically	Cargar imágenes automáticamente
+Preview links	Vista previa de enlaces
+Preview links in encrypted rooms (tells your server about them)	Vista previa en salas cifradas (tu servidor los verá)
+Let others see what I've read	Dejar que otros vean lo que he leído
+Let others see when I'm typing	Dejar que otros vean cuando escribo
+Check spelling	Revisar ortografía
+No dictionaries are installed. Add a Hunspell dictionary, such as hunspell-en_us, with your package manager.	No hay diccionarios instalados. Instala uno de Hunspell, como hunspell-es_es, con tu gestor de paquetes.
+Not connected	No conectado
+Use the newer call signalling where the server supports it	Usar la señalización nueva si el servidor la admite
+This session is verified.	Esta sesión está verificada.
+Verify this session to read older messages and show others it's yours.	Verifica esta sesión para leer mensajes antiguos y demostrar que es tuya.
+Verify with another session	Verificar con otra sesión
+Recovery key	Clave de recuperación
+Use key	Usar clave
+Replace recovery key	Reemplazar clave de recuperación
+Set up recovery	Configurar recuperación
+Turn off recovery	Desactivar recuperación
+Message keys	Claves de mensajes
+Move the keys of your encrypted messages to or from another app.	Lleva las claves de tus mensajes cifrados a otra aplicación o tráelas de ella.
+Passphrase for the file	Frase de contraseña del archivo
+Export keys	Exportar claves
+Import keys	Importar claves
+Ignored people	Personas ignoradas
+Nobody	Nadie
+Stop ignoring	Dejar de ignorar
+Reset identity	Restablecer identidad
+Hidden. Click to show.	Oculto. Haz clic para mostrar.
+Every message	Todos los mensajes
+Mentions and keywords	Menciones y palabras clave
+Nothing	Nada
+Space settings	Ajustes del espacio
+Room settings	Ajustes de la sala
+General	General
+Access	Acceso
+Permissions	Permisos
+Moderation	Moderación
+Widgets	Widgets
+Advanced	Avanzado
+Topic	Tema
+Treat as a room	Tratar como sala
+Treat as a direct chat	Tratar como chat directo
+Spaces	Espacios
+Leave room	Salir de la sala
+Who can join	Quién puede unirse
+Only people who are invited	Solo personas invitadas
+Anyone can ask to join	Cualquiera puede pedir entrar
+Members of its spaces	Miembros de sus espacios
+Anyone	Cualquiera
+Anyone can join and read, so encryption protects little here.	Cualquiera puede unirse y leer, así que el cifrado protege poco aquí.
+Who can read earlier messages	Quién puede leer mensajes anteriores
+Members, from the beginning	Miembros, desde el principio
+Members, since they were invited	Miembros, desde que fueron invitados
+Members, since they joined	Miembros, desde que se unieron
+Anyone, without joining	Cualquiera, sin unirse
+Guests can join	Los invitados pueden unirse
+List in the public directory	Mostrar en el directorio público
+Addresses	Direcciones
+Main address	Dirección principal
+Messages are end-to-end encrypted.	Los mensajes están cifrados de extremo a extremo.
+I understand that encryption can't be turned off again	Entiendo que el cifrado no se puede desactivar
+Turn on encryption	Activar cifrado
+The role someone needs for each action.	El rol necesario para cada acción.
+Admin	Administrador
+Moderator	Moderador
+Let everyone join calls	Permitir que todos se unan a llamadas
+Waiting to be let in	Esperando para entrar
+Let in	Dejar pasar
+Turn away	Rechazar
+Banned	Vetados
+Lift ban	Quitar veto
+Blocked servers	Servidores bloqueados
+Unblock	Desbloquear
+Block	Bloquear
+Widgets are web pages that the room shares. They open in a window of their own.	Los widgets son páginas web que comparte la sala. Se abren en su propia ventana.
+Web address	Dirección web
+Add widget	Añadir widget
+Room ID	ID de la sala
+Room version	Versión de la sala
+Move to a newer version	Pasar a una versión más nueva
+Upgrade	Actualizar
+Upgrading makes a new room and closes this one.	Al actualizar se crea una sala nueva y se cierra esta.
+Use new encryption keys from now on	Usar claves de cifrado nuevas desde ahora
+Nothing is pinned. Pin a message from its menu to keep it here.	No hay nada fijado. Fija un mensaje desde su menú para tenerlo aquí.
+Show in conversation	Ver en la conversación
+No threads yet. Start one from a message's menu.	Aún no hay hilos. Empieza uno desde el menú de un mensaje.
+1 reply	1 respuesta
+{} replies	{} respuestas
+In all conversations	En todas las conversaciones
+Searching…	Buscando…
+Nothing found for “{}”.	No se encontró nada para «{}».
+Find someone	Buscar a alguien
+Invited	Con invitación
+Mention	Mencionar
+Ignore	Ignorar
+Message	Mensaje
+Role	Rol
+Delete their recent messages	Eliminar sus mensajes recientes
+<text>	<texto>
+[text]	[texto]
+<name>	<nombre>
+<user>	<persona>
+<address>	<dirección>
+<user> [reason]	<persona> [motivo]
+<user> [level]	<persona> [nivel]
+<YYYY-MM-DD>	<AAAA-MM-DD>
+<version>	<versión>
+<url>	<url>
+Describes what you're doing	Describe lo que haces
+Sends the text without formatting	Envía el texto sin formato
+Sends the text as HTML	Envía el texto como HTML
+Hides the text until it's clicked	Oculta el texto hasta hacer clic
+Adds ¯\_(ツ)_/¯	Añade ¯\_(ツ)_/¯
+Adds (╯°□°)╯︵ ┻━┻	Añade (╯°□°)╯︵ ┻━┻
+Adds ┬──┬ ノ( ゜-゜ノ)	Añade ┬──┬ ノ( ゜-゜ノ)
+Adds ( ͡° ͜ʖ ͡°)	Añade ( ͡° ͜ʖ ͡°)
+Sends the text in rainbow colours	Envía el texto en colores del arcoíris
+Describes what you're doing in rainbow colours	Describe lo que haces en colores del arcoíris
+Sends the text with confetti	Envía el texto con confeti
+Sends the text with fireworks	Envía el texto con fuegos artificiales
+Sends the text with snowfall	Envía el texto con nieve
+Sends the text with hearts	Envía el texto con corazones
+Sends the text with rain	Envía el texto con lluvia
+Sends the text with space invaders	Envía el texto con invasores del espacio
+Changes your name everywhere	Cambia tu nombre en todas partes
+Changes your name in this room	Cambia tu nombre en esta sala
+Sets your status	Pone tu estado
+Changes the topic	Cambia el tema
+Renames this room	Cambia el nombre de la sala
+Invites someone	Invita a alguien
+Joins a room	Se une a una sala
+Leaves this room	Sale de esta sala
+Removes someone from this room	Expulsa a alguien de esta sala
+Bans someone from this room	Veta a alguien de esta sala
+Lifts a ban	Quita un veto
+Changes someone's role	Cambia el rol de alguien
+Takes away someone's role	Quita el rol a alguien
+Hides everything someone writes	Oculta todo lo que alguien escribe
+Stops ignoring someone	Deja de ignorar a alguien
+Shows information about someone	Muestra información de alguien
+Verifies someone	Verifica a alguien
+Opens a chat with someone	Abre un chat con alguien
+Marks this room as a direct chat	Marca esta sala como chat directo
+Marks this direct chat as a room	Marca este chat directo como sala
+Goes to a day in this room	Va a un día de esta sala
+Moves this room to a newer version	Pasa esta sala a una versión más nueva
+Uses new keys for the next messages	Usa claves nuevas para los próximos mensajes
+Adds a widget to this room	Añade un widget a esta sala
+Shows the widgets of this room	Muestra los widgets de esta sala
+Opens the developer tools	Abre las herramientas de desarrollo
+Lists all commands	Muestra todos los comandos
+Role of new members	Rol de los miembros nuevos
+Send messages	Enviar mensajes
+React to messages	Reaccionar a mensajes
+Invite people	Invitar a personas
+Remove people	Expulsar a personas
+Ban people	Vetar a personas
+Delete other people's messages	Eliminar mensajes de otros
+Change the name	Cambiar el nombre
+Change the topic	Cambiar el tema
+Change the picture	Cambiar la imagen
+Pin messages	Fijar mensajes
+Change permissions	Cambiar permisos
+Manage rooms in this space	Gestionar salas de este espacio
+Join calls	Unirse a llamadas
+Change widgets	Cambiar widgets
+Change other settings	Cambiar otros ajustes
+Pause all notifications	Pausar todas las notificaciones
+When someone mentions me	Cuando alguien me menciona
+When someone mentions the whole room	Cuando alguien menciona a toda la sala
+Messages in direct chats	Mensajes en chats directos
+Every message in rooms	Todos los mensajes en salas
+Invitations	Invitaciones
+Calls	Llamadas
+Hide messages from bots	Ocultar mensajes de bots
+License	Licencia
+Source code	Código fuente
+Free software that comes without any warranty.	Software libre sin ninguna garantía.
+, muted for you	, silenciado para ti
+, not encrypted	, sin cifrar
+Add an email address	Añadir un correo electrónico
+Away	Ausente
+Online	En línea
+Offline	Desconectado
+Confirm	Confirmar
+Earlier versions	Versiones anteriores
+Show earlier versions	Mostrar versiones anteriores
+Go on without verification	Seguir sin verificación
+Mute for me	Silenciar para mí
+Hear them again	Volver a escuchar
+Hide my IP address in direct calls (goes through your server's relay)	Ocultar mi dirección IP en llamadas directas (pasa por el relé de tu servidor)
+Invitation	Invitación
+No	No
+OK	Aceptar
+Only let verified sessions read my messages and hear my calls	Solo las sesiones verificadas pueden leer mis mensajes y oír mis llamadas
+People you haven't verified can't read what you write. For messages this counts from the next start of the app.	Las personas que no has verificado no pueden leer lo que escribes. Para los mensajes, esto vale desde el próximo inicio de la aplicación.
+Open Matrix links with this app	Abrir enlaces de Matrix con esta aplicación
+Open the link that was mailed to {}, then confirm here.	Abre el enlace enviado a {} y luego confirma aquí.
+Screen {}	Pantalla {}
+Sign in again	Iniciar sesión de nuevo
+Your server wants to be sure that it's still you. Your messages and keys are kept.	Tu servidor quiere asegurarse de que sigues siendo tú. Tus mensajes y claves se conservan.
+Someone signed in to your account: {}. Was that you?	Alguien ha iniciado sesión en tu cuenta: {}. ¿Has sido tú?
+Yes, that was me	Sí, he sido yo
+Something they send isn't encrypted, although this call is. It isn't played, as somebody else could have put it there.	Algo de lo que envía no está cifrado, aunque esta llamada sí lo está. No se reproduce, porque otra persona podría haberlo puesto ahí.
+The identity of {} was reset, although you had verified it. Verify them again, or go on without that.	La identidad de {} se ha restablecido, aunque la habías verificado. Verifícala de nuevo o sigue sin ello.
+The identity of {} was reset. Ask them about it if you didn't expect that.	La identidad de {} se ha restablecido. Pregúntale si no lo esperabas.
+You: {}	Tú: {}
+{} started a call in {}	{} ha iniciado una llamada en {}
+{} started a call	{} ha iniciado una llamada
+{} joined	{} se ha unido
+{} left	{} se ha ido
+{} invited {}	{} ha invitado a {}
+{} let {} in	{} ha dejado entrar a {}
+{} removed {}	{} ha expulsado a {}
+{} banned {}	{} ha vetado a {}
+{} unbanned {}	{} ha levantado el veto a {}
+{} declined the invitation	{} ha rechazado la invitación
+{} withdrew the invitation for {}	{} ha retirado la invitación de {}
+{} asked to join	{} ha pedido unirse
+{} no longer asks to join	{} ya no pide unirse
+{} turned down {}'s request	{} ha rechazado la petición de {}
+{}'s membership was updated	Se ha actualizado la pertenencia de {}
+{} is now called {}	{} ahora se llama {}
+{} removed their display name	{} ha quitado su nombre visible
+{} updated their profile	{} ha actualizado su perfil
+{} changed their picture	{} ha cambiado su imagen
+{} renamed the room	{} ha cambiado el nombre de la sala
+{} changed the topic	{} ha cambiado el tema
+{} changed the room picture	{} ha cambiado la imagen de la sala
+{} created this room	{} ha creado esta sala
+Messages here are end-to-end encrypted from now on	Los mensajes aquí están cifrados de extremo a extremo desde ahora
+{} changed the pinned messages	{} ha cambiado los mensajes fijados
+{} changed permissions	{} ha cambiado los permisos
+{} replaced this room with a newer one	{} ha sustituido esta sala por una nueva
+{} updated {}	{} ha actualizado {}
+{} sent an unreadable {} event	{} ha enviado un evento {} ilegible
+{} set an unreadable {} event	{} ha establecido un evento {} ilegible
+Poll: {}	Encuesta: {}
+Can't decrypt this message	No se puede descifrar este mensaje
+Couldn't restore your session	No se pudo restaurar tu sesión
+This session was signed out from elsewhere.	Esta sesión se cerró desde otro lugar.
+You're signed out here, but the server couldn't be told. Remove this session from another one.	Has cerrado sesión aquí, pero no se pudo avisar al servidor. Elimina esta sesión desde otra.
+Call ended	Llamada finalizada
+Verification failed	La verificación ha fallado
+Couldn't save the file	No se pudo guardar el archivo
+Couldn't raise your hand	No se pudo levantar la mano
+Couldn't lower your hand	No se pudo bajar la mano
+Couldn't react	No se pudo reaccionar
+could not reach that homeserver	no se pudo contactar con ese servidor
+sign-in was refused	se rechazó el inicio de sesión
+that was a different account	era una cuenta distinta
+the system keyring didn't give back this session	el llavero del sistema no devolvió esta sesión
+the saved session is incomplete	la sesión guardada está incompleta
+the room has to be in a space first	la sala tiene que estar antes en un espacio
+addresses look like #name:server	las direcciones son como #nombre:servidor
+that address is taken	esa dirección ya está en uso
+you can't change permissions here	no puedes cambiar permisos aquí
+you can't change this person's role	no puedes cambiar el rol de esta persona
+The room was upgraded. People are invited to follow to the new one.	La sala se ha actualizado. Se ha invitado a todos a la nueva.
+that would lock out your own server	eso bloquearía tu propio servidor
+Reported to your server's administrators	Denunciado a los administradores de tu servidor
+New message keys will be used from the next message on	Se usarán claves nuevas desde el próximo mensaje
+no usable camera was found	no se encontró ninguna cámara utilizable
+no camera was found	no se encontró ninguna cámara
+no microphone was found	no se encontró ningún micrófono
+no audio device	no hay dispositivo de audio
+there is no sound output	no hay salida de sonido
+leave the current call first	sal primero de la llamada actual
+that room isn't available	esa sala no está disponible
+direct calls only work between two people	las llamadas directas solo funcionan entre dos personas
+your server has no relay for direct calls, and the settings don't allow them without one	tu servidor no tiene relé para llamadas directas y los ajustes no las permiten sin él
+the call is over	la llamada ha terminado
+couldn't ask to join	no se pudo pedir unirse
+that recovery key didn't work	esa clave de recuperación no ha funcionado
+couldn't load that part of the conversation	no se pudo cargar esa parte de la conversación
+the server didn't answer	el servidor no respondió
+this homeserver has no call service	este servidor no tiene servicio de llamadas
+couldn't join the call	no se pudo unir a la llamada
+couldn't tell the others you left	no se pudo avisar a los demás de que saliste
+its address isn't secure	su dirección no es segura
+the media server's address isn't secure	la dirección del servidor multimedia no es segura
+couldn't connect to the media server	no se pudo conectar con el servidor multimedia
+the call server closed the connection	el servidor de llamadas cerró la conexión
+no connection could be made	no se pudo establecer conexión
+install ffmpeg to play this	instala ffmpeg para reproducir esto
+install ffmpeg to record voice messages	instala ffmpeg para grabar mensajes de voz
+this file can't be played	este archivo no se puede reproducir
+screen sharing isn't available on this desktop	compartir pantalla no está disponible en este escritorio
+screen sharing was refused or ended	se rechazó o terminó de compartir la pantalla
+that window is gone	esa ventana ya no existe
+upload failed	la subida ha fallado
+that message was already sent	ese mensaje ya se envió
+that can't be forwarded	eso no se puede reenviar
+that person hasn't set up encryption yet	esa persona aún no ha configurado el cifrado
+that session doesn't use encryption	esa sesión no usa cifrado
+the other side went away	la otra parte se ha ido
+the server gave an address that isn't secure	el servidor dio una dirección que no es segura
+this server doesn't let people sign up in the browser	este servidor no permite registrarse en el navegador
+this server doesn't accept new accounts	este servidor no acepta cuentas nuevas
+the server refused to create the account	el servidor rechazó crear la cuenta
+that password isn't right	esa contraseña no es correcta
+enter your password to confirm this	introduce tu contraseña para confirmarlo
+this server needs you to do this on its own website	este servidor necesita que lo hagas en su propia web
+the server refused; check your password	el servidor lo rechazó; comprueba tu contraseña
+Signed out of the selected sessions	Se cerraron las sesiones seleccionadas
+Message keys exported	Claves de mensajes exportadas
+couldn't read the keys; check the passphrase	no se pudieron leer las claves; comprueba la frase de contraseña
+Password changed	Contraseña cambiada
+Your account has been deactivated.	Tu cuenta se ha desactivado.
+Your encryption identity was replaced. People you verified have to verify you again.	Tu identidad de cifrado se ha sustituido. Las personas que verificaste tienen que verificarte de nuevo.
+Key backup and recovery are off	La copia de claves y la recuperación están desactivadas
+the server didn't send a mail	el servidor no envió ningún correo
+open the link in the mail first	abre primero el enlace del correo
+widgets have to use https	los widgets tienen que usar https
+Others need the newest version of their app for this. Leave it off if someone can't hear you.	Los demás necesitan la última versión de su aplicación para esto. Déjalo desactivado si alguien no te oye.
+Favourites	Favoritos
+Group call	Llamada grupal
+Home	Inicio
+Invite to this room	Invitar a esta sala
+Reply to thread…	Responder en el hilo…
+Room info	Información de la sala
+Send a message…	Enviar un mensaje…
+Send an unencrypted message…	Enviar un mensaje sin cifrar…
+<html>	<html>
+@person:server or server, * for anything	@persona:servidor o servidor, * para cualquier cosa
+A picture…	Una imagen…
+A to Z	De la A a la Z
+Activity	Actividad
+Add a colon after a name at the start	Añadir dos puntos tras un nombre al principio
+Add a phone number	Añadir un número de teléfono
+Add a theme	Añadir un tema
+Add account	Añadir cuenta
+Address of a list, like #bans:server	Dirección de una lista, como #bans:servidor
+Adjust the loudness by itself	Ajustar el volumen automáticamente
+All	Todos
+Allow the sign-in on the other device.	Permite el inicio de sesión en el otro dispositivo.
+Allow the sign-in on the page that just opened.	Permite el inicio de sesión en la página que se acaba de abrir.
+Also show rooms that are only for adults	Mostrar también salas solo para adultos
+Always show the time of messages	Mostrar siempre la hora de los mensajes
+Ask before quitting	Preguntar antes de salir
+Automatic	Automático
+Ban lists	Listas de bloqueo
+Behind me	Detrás de mí
+Block all invitations	Bloquear todas las invitaciones
+Blurred	Desenfocado
+Camera on or off in a call	Activar o desactivar la cámara en una llamada
+Changes the picture of this room	Cambia la imagen de esta sala
+Changes your picture everywhere	Cambia tu imagen en todas partes
+Changes your picture in this room	Cambia tu imagen en esta sala
+Chats	Chats
+Clear	Borrar
+Close section {}	Cerrar la sección {}
+Code	Código
+Code to scan	Código para escanear
+Compare pictures instead	Comparar imágenes en su lugar
+Connected by {}	Conectado por {}
+Connected networks	Redes conectadas
+Copy code	Copiar código
+Don't let me hear anyone	No dejarme oír a nadie
+During a call	Durante una llamada
+Each account has its own window, keys and settings. You can use several at the same time.	Cada cuenta tiene su propia ventana, sus claves y sus ajustes. Puedes usar varias a la vez.
+Ended	Terminada
+Enter the code that was sent to {}.	Introduce el código enviado a {}.
+Follow	Seguir
+Font	Tipo de letra
+Go on with the call	Continuar la llamada
+Go to the newest message after sending	Ir al mensaje más reciente después de enviar
+Goes on with the direct call	Continúa la llamada directa
+Hidden, as a list you follow bans the sender.	Oculto, porque una lista que sigues bloquea al remitente.
+Hide	Ocultar
+Hide this window from screenshots and screen sharing	Ocultar esta ventana en capturas y al compartir pantalla
+High contrast	Alto contraste
+In the call: {}	En la llamada: {}
+In the conversation	En la conversación
+In which rooms	En qué salas
+Invite anyway	Invitar de todos modos
+Its rooms stay, under Chats.	Sus salas se quedan, en Chats.
+Join with video	Unirse con vídeo
+Large	Grande
+Let others see my local time	Dejar que otros vean mi hora local
+Lists in rooms that name people and servers. You won't see what these write, nor their invitations.	Listas en salas que nombran personas y servidores. No verás lo que escriben ni sus invitaciones.
+Local time: {}	Hora local: {}
+Look for newer versions once a day	Buscar versiones nuevas una vez al día
+Loudness	Volumen
+Main account	Cuenta principal
+Mark everything as read	Marcar todo como leído
+Message bubbles	Burbujas
+Message layout	Aspecto de los mensajes
+Messages are kept for {} days.	Los mensajes se guardan {} días.
+Mirror my own picture	Reflejar mi propia imagen
+Modern	Moderno
+Move down	Bajar
+Move to section	Mover a una sección
+Move up	Subir
+Mute or unmute in a call	Silenciar o no en una llamada
+Name for another account, like work	Nombre para otra cuenta, como trabajo
+New section	Nueva sección
+New section…	Nueva sección…
+Next page	Página siguiente
+Nobody called {} could be found. Is the address right?	No se encontró a nadie llamado {}. ¿Es correcta la dirección?
+Nobody is here yet	Todavía no hay nadie
+None	Ninguna
+Normal	Normal
+Offer polls	Ofrecer encuestas
+Offer stickers	Ofrecer pegatinas
+On the new device, choose to sign in with a code and scan this.	En el dispositivo nuevo, elige iniciar sesión con un código y escanea este.
+On your phone, open the app's settings, choose to link a new device and scan this.	En el teléfono, abre los ajustes de la aplicación, elige vincular un dispositivo nuevo y escanea esto.
+One moment…	Un momento…
+Only letters, digits, - and _ work here.	Aquí solo valen letras, cifras, - y _.
+Open here	Abrir aquí
+Open section {}	Abrir la sección {}
+Open the download page	Abrir la página de descarga
+Opens a room	Abre una sala
+Order and sections	Orden y secciones
+Other accounts	Otras cuentas
+Otherwise rooms of your spaces are only listed there.	Si no, las salas de tus espacios solo aparecen allí.
+Paste the JSON of a theme made for Element, or its https address.	Pega el JSON de un tema hecho para Element, o su dirección https.
+People in their own section	Personas en su propia sección
+Picture	Imagen
+Picture: {}	Imagen: {}
+Pictures in messages	Imágenes en los mensajes
+Play GIFs by themselves	Reproducir los GIF automáticamente
+Play a sound when someone comes, goes, reacts or raises a hand	Reproducir un sonido cuando alguien entra, sale, reacciona o levanta la mano
+Play videos by themselves, without sound	Reproducir los vídeos automáticamente, sin sonido
+Polls	Encuestas
+Previous or next unread conversation	Conversación no leída anterior o siguiente
+Previous page	Página anterior
+Private ones	Las privadas
+Put on hold	Poner en espera
+Put quotes and brackets around marked text	Rodear el texto marcado con comillas y paréntesis
+Puts the direct call on hold	Pone en espera la llamada directa
+Quit Tessera?	¿Salir de Tessera?
+Read	Leer
+Read and write formulas between dollar signs (LaTeX)	Leer y escribir fórmulas entre signos de dólar (LaTeX)
+Recent searches	Búsquedas recientes
+Remove echo	Eliminar el eco
+Remove place and camera from photos before sending	Quitar el lugar y la cámara de las fotos antes de enviarlas
+Remove section	Eliminar sección
+Rename section	Cambiar el nombre de la sección
+Running	En curso
+Scan this with the other device, if it has a camera.	Escanea esto con el otro dispositivo, si tiene cámara.
+Send files	Enviar archivos
+Sent	Enviado
+Shared screen	Pantalla compartida
+Show all lines	Mostrar todas las líneas
+Show all rooms in Home	Mostrar todas las salas en Inicio
+Show anyway	Mostrar de todos modos
+Show effects like confetti	Mostrar efectos como confeti
+Show emoji on their own larger	Mostrar más grandes los emojis sueltos
+Show every event in rooms	Mostrar todos los eventos de las salas
+Show how long a hand has been up	Mostrar cuánto tiempo lleva levantada una mano
+Show less	Mostrar menos
+Show line numbers in code	Mostrar números de línea en el código
+Show long code completely	Mostrar completo el código largo
+Show pictures in reactions	Mostrar imágenes en las reacciones
+Show pictures of rooms I'm invited to	Mostrar imágenes de las salas a las que me invitan
+Show reactions	Mostrar reacciones
+Show sections	Mostrar secciones
+Show when people change their name	Mostrar cuando alguien cambia de nombre
+Show when people change their picture	Mostrar cuando alguien cambia de imagen
+Show when people join or leave	Mostrar cuando alguien entra o sale
+Show where messages were deleted	Mostrar dónde se eliminaron mensajes
+Show who has read messages	Mostrar quién ha leído los mensajes
+Show who is typing	Mostrar quién está escribiendo
+Shows a code for it to scan. It gets your message keys, too.	Muestra un código para que lo escanee. También recibe tus claves de mensajes.
+Sign in on another device	Iniciar sesión en otro dispositivo
+Sign in with a code	Iniciar sesión con un código
+Sort by	Ordenar por
+Stop following	Dejar de seguir
+Suggest emoji while typing	Sugerir emojis al escribir
+Suppress noise	Suprimir el ruido
+Take out of its section	Sacar de su sección
+Takes effect when a room is opened.	Se aplica al abrir una sala.
+Tessera {} is out.	Ya está disponible Tessera {}.
+That isn't a theme.	Eso no es un tema.
+The other device has scanned the code. Does it say that everything is all right?	El otro dispositivo ha escaneado el código. ¿Dice que todo está bien?
+The other device is signed in and has your message keys.	El otro dispositivo ha iniciado sesión y tiene tus claves de mensajes.
+The two letters of the country	Las dos letras del país
+There are no polls in this room.	No hay encuestas en esta sala.
+There is no direct call.	No hay ninguna llamada directa.
+There is no such room.	No existe esa sala.
+They put you on hold	Te han puesto en espera
+Time zone	Zona horaria
+Turn typed faces like :) into emoji	Convertir caras escritas como :) en emojis
+Type the two digits that the other device shows. This makes sure that nobody is in between.	Escribe las dos cifras que muestra el otro dispositivo. Así se comprueba que no hay nadie en medio.
+Unread first	No leídos primero
+Use this theme	Usar este tema
+Video room, all about its call	Sala de vídeo, centrada en la llamada
+Yes	Sí
+You don't hear anyone	No oyes a nadie
+You put the call on hold	Has puesto la llamada en espera
+You won't get messages or calls until it runs again.	No recibirás mensajes ni llamadas hasta que se vuelva a abrir.
+Your computer finds you in the picture by itself. Nothing is sent anywhere for that.	Tu ordenador te encuentra en la imagen por sí mismo. No se envía nada para ello.
+Your own list	Tu propia lista
+Your server turns them down before you see them.	Tu servidor las rechaza antes de que las veas.
+Your time zone becomes part of your public profile.	Tu zona horaria pasa a formar parte de tu perfil público.
+[mxc address]	[dirección mxc]
+{} per second	{} por segundo
+{} rules	{} reglas
+If a page there asks for a code, type these letters.	Si allí una página pide un código, escribe estas letras.
+If the page asks for a code, type the letters that the other device shows.	Si la página pide un código, escribe las letras que muestra el otro dispositivo.

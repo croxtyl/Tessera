@@ -1,0 +1,30 @@
+# Builds the checkout this file is in: run `makepkg -si` in this folder.
+pkgname=tessera
+pkgver=$(sed -n 's/^version = "\(.*\)"/\1/p' "${startdir:-.}/../../Cargo.toml" | head -1 | tr - _)
+pkgrel=1
+pkgdesc='Native Matrix desktop client with encrypted group calls'
+arch=(x86_64)
+license=(AGPL-3.0-or-later)
+depends=(alsa-lib fontconfig glib2 libglvnd libpipewire libpulse libva libx11 libxkbcommon wayland xdg-utils)
+makedepends=(cargo clang webkit2gtk-4.1)
+optdepends=('ffmpeg: play audio and video, record voice messages'
+            'bubblewrap: keep ffmpeg away from your files and the network'
+            'webkit2gtk-4.1: widgets'
+            'org.freedesktop.secrets: keep the session in the keyring'
+            'hunspell-en_us: spell checking in English, others likewise'
+            'xdg-desktop-portal: share the screen on Wayland')
+options=(!debug !lto)
+
+build() {
+    cd "$startdir/../.."
+    CARGO_TARGET_DIR=target cargo build --release --locked --workspace
+}
+
+package() {
+    cd "$startdir/../.."
+    CARGO_TARGET_DIR=target DESTDIR="$pkgdir" PREFIX=/usr packaging/install.sh
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 vendor/webrtc-sys/LICENSE "$pkgdir/usr/share/licenses/$pkgname/selfie_segmenter-and-webrtc-sys-LICENSE.txt"
+    install -Dm644 packaging/pdf-LICENSES.txt "$pkgdir/usr/share/licenses/$pkgname/pdf-LICENSES.txt"
+    install -Dm644 assets/Inter-LICENSE.txt "$pkgdir/usr/share/licenses/$pkgname/Inter-LICENSE.txt"
+}

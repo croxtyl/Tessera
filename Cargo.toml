@@ -1,0 +1,108 @@
+[package]
+name = "tessera"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "A native Matrix desktop client with encrypted group calls"
+license = "AGPL-3.0-or-later"
+publish = false
+repository = "https://github.com/croxtyl/tessera"
+
+[lib]
+name = "tessera"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tessera"
+path = "src/main.rs"
+
+[dependencies]
+matrix-sdk = { version = "0.21", features = ["bundled-sqlite", "markdown", "sso-login", "qrcode", "socks", "experimental-send-custom-to-device", "experimental-search", "experimental-widgets", "experimental-element-recent-emojis", "unstable-msc4354"] }
+matrix-sdk-base = "0.21"
+matrix-sdk-ui = "0.21"
+livekit = { version = "0.15", features = ["rustls-tls-native-roots"] }
+# Ours differs from the published one; see vendor/README.md.
+webrtc-sys = "0.4.2"
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "accesskit", "system_fonts", "default_fonts", "clipboard", "links"] }
+# Its themes are what gives buttons and fields their shapes.
+egui = { version = "0.38", features = ["experimental"] }
+eyeball-im = "0.9"
+tokio = { version = "1", features = ["process", "rt-multi-thread", "macros", "sync", "time", "fs"] }
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+notify-rust = "4"
+rfd = "0.15"
+directories = "6"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+base64 = "0.22"
+rand = "0.9"
+chrono = { version = "0.4", features = ["unstable-locales"] }
+open = "5"
+sha2 = "0.10"
+mime_guess = "2"
+cpal = "0.18"
+emojis = "0.9"
+unicode-bidi = "0.3"
+spellbook = "0.4.2"
+url = "2.5.9"
+chrono-tz = "0.10"
+fontdb = "0.23"
+iana-time-zone = "0.1"
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
+hayro = "0.10.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(not(windows))'.dependencies]
+ksni = "0.4"
+secret-service = { version = "6.0.0", features = ["crypto-rust"] }
+v4l = "0.14"
+zbus = "6.9.0"
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
+nokhwa = { version = "0.10", default-features = false, features = ["input-msmf"] }
+sys-locale = "0.3"
+tokio = { version = "1", features = ["net", "io-util"] }
+tray-icon = { version = "0.29", default-features = false }
+# Draws where there is no usable OpenGL, as in virtual machines.
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features"] }
+raw-window-handle = "0.6"
+wgpu = { version = "30", default-features = false, features = ["dx12"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-registry = "0.101"
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+egui_system_font_provider = "0.38"
+rqrr = "0.11"
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
+debug = false
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+
+[workspace]
+members = [".", "crates/widget-host"]
+default-members = ["."]
+exclude = ["vendor"]
+
+[patch.crates-io]
+webrtc-sys = { path = "vendor/webrtc-sys" }
