@@ -303,6 +303,8 @@ pub struct State {
     pub call: Option<Call>,
     /// This session is trusted by the account's other ones.
     pub verified: bool,
+    /// It certainly isn't; until the keys were looked up, neither is known.
+    pub unverified: bool,
     pub recovery: Recovery,
     /// Shown once, right after it was made.
     pub new_recovery_key: Option<String>,

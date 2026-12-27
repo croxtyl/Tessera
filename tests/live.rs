@@ -492,6 +492,57 @@ fn direct_calls() {
     let _ = std::fs::remove_dir_all(root);
 }
 
+/// Element on a computer asks to verify. It can't scan codes, so after "Start" only the pictures are left.
+/// Before that, a session that was just signed in must not count as verified.
+#[test]
+#[ignore = "needs a homeserver"]
+fn verification_asked_by_one_without_a_camera() {
+    use matrix_sdk::{Client, config::SyncSettings, encryption::{EncryptionSettings, verification::{SasState, VerificationRequestState}}, ruma::events::key::verification::VerificationMethod as Way};
+    let root = std::env::temp_dir().join(format!("tessera-asked-{}", std::process::id()));
+    let user = fresh("rosa");
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    // The first session of the account, with an identity of its own.
+    let desk = runtime.block_on(async {
+        let hs = std::env::var("TESSERA_TEST_HS").unwrap();
+        let body = serde_json::json!({ "username": user, "password": format!("test-pass-{user}"), "inhibit_login": true, "auth": { "type": "m.login.dummy" } });
+        assert!(reqwest::Client::new().post(format!("{hs}/_matrix/client/v3/register")).json(&body).send().await.unwrap().status().is_success());
+        let desk = Client::builder().homeserver_url(hs).with_encryption_settings(EncryptionSettings { auto_enable_cross_signing: true, ..Default::default() }).build().await.unwrap();
+        desk.matrix_auth().login_username(&user, &format!("test-pass-{user}")).initial_device_display_name("Desk").send().await.unwrap();
+        desk.encryption().wait_for_e2ee_initialization_tasks().await;
+        let running = desk.clone();
+        tokio::spawn(async move { let _ = running.sync(SyncSettings::default()).await; });
+        desk
+    });
+    let second = sign_in(&root, &user);
+    let begun = Instant::now();
+    while begun.elapsed() < Duration::from_secs(8) { assert!(!second.state().verified, "verified without anyone checking"); std::thread::sleep(Duration::from_millis(50)); }
+
+    let request = runtime.block_on(async {
+        let own = desk.encryption().request_user_identity(desk.user_id().unwrap()).await.unwrap().unwrap();
+        own.request_verification_with_methods(vec![Way::SasV1, Way::QrCodeShowV1, Way::ReciprocateV1]).await.unwrap()
+    });
+    wait(&second, "the request", |s| s.verify.as_ref().filter(|v| v.stage == Stage::Asked).map(|_| ()));
+    second.send(Command::AcceptVerification);
+    wait(&second, "something other than the same button", |s| s.verify.as_ref().filter(|v| v.stage != Stage::Asked).map(|_| ()));
+    let sas = runtime.block_on(async {
+        for _ in 0..100 {
+            if let VerificationRequestState::Transitioned { verification } = request.state() && let Some(sas) = verification.sas() { sas.accept().await.unwrap(); return sas; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("nobody started")
+    });
+    let shown = wait(&second, "emoji", |s| s.verify.as_ref().and_then(|v| if let Stage::Compare(e) = &v.stage { Some(e.clone()) } else { None }));
+    let theirs = runtime.block_on(async { for _ in 0..100 { if let Some(e) = sas.emoji() { return e; } tokio::time::sleep(Duration::from_millis(100)).await; } panic!("no emoji") });
+    assert!(shown.iter().map(|e| e.0.as_str()).eq(theirs.iter().map(|e| e.symbol)));
+    runtime.block_on(sas.confirm()).unwrap();
+    second.send(Command::CompareResult(true));
+    wait(&second, "the end", |s| s.verify.as_ref().filter(|v| v.stage == Stage::Done).map(|_| ()));
+    wait(&second, "trust", |s| s.verified.then_some(()));
+    assert!(matches!(sas.state(), SasState::Done { .. } | SasState::Confirmed));
+    no_errors(&[&second]);
+    let _ = std::fs::remove_dir_all(root);
+}
+
 /// A phone reads the code from the screen instead of comparing pictures. The phone is a plain client of the
 /// library, as Tessera only shows codes, like Element does on a computer.
 #[test]

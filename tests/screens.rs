@@ -440,6 +440,22 @@ fn drafts_stay_with_their_conversation() {
 }
 
 #[test]
+fn an_unverified_session_says_so() {
+    let mut state = sample();
+    let (h, _) = open(state.clone(), egui::Theme::Dark);
+    assert!(h.query_by_label("Verify with another session").is_none(), "nothing is said before it is known");
+    state.unverified = true;
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    shot(&mut h, "unverified.png");
+    h.get_by_label("Verify with another session").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Verify(None))));
+    h.get_by_label("Later").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Verify with another session").is_none());
+}
+
+#[test]
 fn warnings_about_identities_and_sessions() {
     let mut state = sample();
     state.new_devices = vec![Device { id: "NEWONE".into(), name: "Unknown phone".into(), ..Device::default() }];

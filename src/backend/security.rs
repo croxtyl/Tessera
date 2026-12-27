@@ -34,9 +34,10 @@ pub fn watch(client: &Client, shared: &Shared, active: &Active) -> Vec<super::Ta
     }});
     let (mut trust, status) = (client.encryption().verification_state(), shared.clone());
     let (mut recovery, status2) = (Box::pin(client.encryption().recovery().state_stream()), shared.clone());
-    status.update(|s| s.verified = trust.get() == VerificationState::Verified);
+    let tell = move |state| status.update(|s| (s.verified, s.unverified) = (state == VerificationState::Verified, state == VerificationState::Unverified));
+    tell(trust.get());
     vec![
-        super::Task(tokio::spawn(async move { while let Some(state) = trust.next().await { status.update(|s| s.verified = state == VerificationState::Verified); } })),
+        super::Task(tokio::spawn(async move { while let Some(state) = trust.next().await { tell(state); } })),
         super::Task(tokio::spawn(async move { while let Some(state) = recovery.next().await {
             let state = match state { RecoveryState::Unknown => Recovery::Unknown, RecoveryState::Enabled => Recovery::Enabled, RecoveryState::Disabled => Recovery::Disabled, RecoveryState::Incomplete => Recovery::Incomplete };
             status2.update(|s| s.recovery = state);
@@ -175,7 +176,14 @@ impl Active {
                 // Without a device that can scan, only the pictures are left.
                 VerificationRequestState::Ready { .. } => match request.generate_qr_code().await?.map(|qr| qr.to_bytes()).transpose()? {
                     Some(bytes) => stage(Stage::Show(super::link::code(&bytes)?)),
-                    None => if request.we_started() { request.start_sas().await?; },
+                    None => {
+                        // Whoever asked usually starts, but Element on a computer waits for a click over there.
+                        if !request.we_started() && let Ok(next) = tokio::time::timeout(Duration::from_millis(1_500), changes.next()).await {
+                            state = next.context("the other side went away")?;
+                            continue;
+                        }
+                        if request.start_sas().await?.is_none() && request.is_ready() { bail!("the other device can't compare pictures"); }
+                    }
                 },
                 // Making a code already counts as choosing it, though either side can still change to the pictures.
                 VerificationRequestState::Transitioned { verification: Verification::QrV1(qr) } => {
@@ -227,9 +235,14 @@ impl Active {
         Ok(())
     }
 
-    pub async fn accept(&self) -> Result<()> {
+    pub async fn accept(&self, shared: &Shared) -> Result<()> {
         let request = self.0.lock().unwrap().as_ref().map(|a| a.0.clone()).context("nothing to verify")?;
-        Ok(request.accept_with_methods(methods()).await?)
+        // From here on it goes by itself, so the button must not stay as if nothing had happened.
+        let from = |from: Stage, to: Stage| shared.update(|s| if let Some(v) = &mut s.verify && v.stage == from { v.stage = to; });
+        from(Stage::Asked, Stage::Waiting);
+        // Said in the dialog, as it covers the place where errors are shown.
+        if let Err(e) = request.accept_with_methods(methods()).await { tracing::warn!("couldn't accept a verification: {e}"); from(Stage::Waiting, Stage::Cancelled(e.to_string())); }
+        Ok(())
     }
 
     pub async fn answer(&self, matches: bool) -> Result<()> {

@@ -46,6 +46,8 @@ pub struct Interface {
     place: (String, String), again: String, digits: String, effects: effects::Show,
     /// The user wants to quit, and said so twice.
     sure: bool,
+    /// Not now, said about verifying this session.
+    later: bool,
 }
 
 /// Pictures that are ready to draw, and the ones to ask for.
@@ -90,6 +92,7 @@ impl Interface {
             Screen::Starting => { CentralPanel::default().show(ui, |ui| ui.centered_and_justified(|ui| ui.spinner())); }
             Screen::SignedOut => {
                 // Nothing of the last account stays behind.
+                self.later = false;
                 if !self.place.0.is_empty() { (self.drafts, self.side_drafts, self.main, self.thread, self.place) = Default::default(); }
                 self.sign_in(ui, state, &mut out);
             }
@@ -333,6 +336,14 @@ impl Interface {
                 ui.label(tf("Nobody called {} could be found. Is the address right?", &[user]));
                 if ui.small_button(t("Invite anyway")).clicked() { out.push(Command::InviteAnyway(true)); }
                 if ui.small_button(t("Cancel")).clicked() { out.push(Command::InviteAnyway(false)); }
+            }));
+        }
+        if state.unverified && !self.later {
+            Panel::top("unverified").frame(Frame::new().fill(p.accent.gamma_multiply(0.25)).inner_margin(Margin::symmetric(14, 6))).show(ui, |ui| ui.horizontal_wrapped(|ui| {
+                ui.label(t("Verify this session to read older messages and show others it's yours."));
+                if ui.small_button(t("Verify with another session")).clicked() { out.push(Command::Verify(None)); }
+                if ui.small_button(t("Use key")).on_hover_text(t("Recovery key")).clicked() { self.show_settings(preferences::Page::security(state), out); }
+                if ui.small_button(t("Later")).clicked() { self.later = true; }
             }));
         }
         if let Some(new) = state.new_devices.first() {

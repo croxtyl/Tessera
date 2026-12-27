@@ -236,7 +236,9 @@ impl Backend {
         if let Ok(dir) = session::data_dir() { shared.state.lock().unwrap().settings = crate::settings::load(&dir); }
         let worker = shared.clone();
         std::thread::Builder::new().name("backend".into()).spawn(move || {
-            let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().expect("async runtime");
+            // Decrypting and reading the store keep a thread busy; with too few of them a click waits for the sync.
+            let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(3, 8));
+            let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(threads).enable_all().build().expect("async runtime");
             runtime.block_on(run(worker, rx));
         }).expect("backend thread");
         Self { tx, shared }
@@ -576,13 +578,20 @@ impl Session {
             }
         })));
 
-        let (reader, pause) = (client.clone(), if shared.silent { 1 } else { 20 });
+        // Reads three months of every room for the search. That can be hundreds of megabytes and keeps the store
+        // busy, so it only happens while nobody uses the window, and stops as soon as someone does.
+        let (reader, status, pause) = (client.clone(), shared.clone(), if shared.silent { 1 } else { 30 });
         tasks.push(Task(tokio::spawn(async move {
-            // The rooms on screen come first.
-            tokio::time::sleep(Duration::from_secs(pause)).await;
+            let used = || status.state.lock().unwrap().focused;
             loop {
-                if let Some(cache) = reader.event_cache() { cache.run_search_backfill(matrix_sdk::event_cache::SearchBackfillStrategy::Foreground).await; }
-                tokio::time::sleep(Duration::from_secs(6 * 60 * 60)).await;
+                let mut quiet = 0;
+                while quiet < pause { tokio::time::sleep(Duration::from_secs(1)).await; quiet = if used() { 0 } else { quiet + 1 }; }
+                let Some(cache) = reader.event_cache() else { continue };
+                tokio::select! {
+                    () = cache.run_search_backfill(matrix_sdk::event_cache::SearchBackfillStrategy::Foreground) => tokio::time::sleep(Duration::from_secs(6 * 60 * 60)).await,
+                    // What was read so far is kept.
+                    () = async { while !used() { tokio::time::sleep(Duration::from_millis(500)).await; } } => {}
+                }
             }
         })));
 
@@ -617,7 +626,8 @@ impl Session {
             }
         })));
 
-        // Room info changes in bursts during sync, so rebuild at most 5 times a second.
+        // Room info changes in bursts during sync, so rebuild at most 5 times a second, and less often if there
+        // are so many rooms that it takes long.
         let (owner, status) = (client.clone(), shared.clone());
         tasks.push(Task(tokio::spawn(async move {
             let mut updates = owner.room_info_notable_update_receiver();
@@ -637,10 +647,12 @@ impl Session {
                         });
                     }
                 }
+                let begun = std::time::Instant::now();
                 let (rooms, children) = room_rows(&owner).await;
+                let pause = (begun.elapsed() * 4).clamp(Duration::from_millis(200), Duration::from_secs(2));
                 status.update(|s| { s.rooms = rooms; s.space_children = children; });
                 if let Err(tokio::sync::broadcast::error::RecvError::Closed) = updates.recv().await { break; }
-                tokio::time::sleep(Duration::from_millis(200)).await;
+                tokio::time::sleep(pause).await;
                 updates = updates.resubscribe();
             }
         })));
@@ -905,7 +917,7 @@ impl Session {
             Command::CompareInstead => { let active = self.active.clone(); background(shared, async move { active.compare_instead().await }); }
             Command::AcceptSessions => security::accept_sessions(&self.client, shared).await?,
             Command::AcceptIdentity(user) => security::accept_identity(&self.client, &user).await?,
-            Command::AcceptVerification => { let active = self.active.clone(); background(shared, async move { active.accept().await }); }
+            Command::AcceptVerification => { let (active, status) = (self.active.clone(), shared.clone()); background(shared, async move { active.accept(&status).await }); }
             Command::CompareResult(matches) => { let active = self.active.clone(); background(shared, async move { active.answer(matches).await }); }
             Command::CloseVerification => { let (active, status) = (self.active.clone(), shared.clone()); background(shared, async move { active.close(&status).await }); }
             Command::Draft { room, text } => {
