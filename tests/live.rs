@@ -1028,3 +1028,31 @@ fn signing_in_again() {
     wait(&who, "the message and its keys", |s| find(s, "kept words").map(|_| ()));
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// People's pictures: in the list of conversations, among the members and next to what they wrote.
+#[test]
+#[ignore = "needs a homeserver"]
+fn faces_of_people() {
+    let root = std::env::temp_dir().join(format!("tessera-faces-{}", std::process::id()));
+    let (ann, ben, room) = pair(&root, true, true);
+    let path = root.join("face.png");
+    image::RgbaImage::from_fn(300, 300, |x, y| image::Rgba([x as u8, y as u8, 90, 255])).save(&path).unwrap();
+    ann.send(Command::Account(tessera::backend::account::Action::SetPicture(Some(path))));
+    let face = wait(&ann, "the own picture", |s| s.me.avatar.clone());
+    say(&ann, "do you see me");
+    wait(&ben, "the message", |s| find(s, "do you see me").map(|_| ()));
+    wait(&ben, "the face among the members", |s| s.members.iter().any(|m| m.avatar.as_ref() == Some(&face)).then_some(()));
+    wait(&ben, "the face next to the message", |s| find(s, "do you see me").filter(|m| m.sender_avatar.as_ref() == Some(&face)).map(|_| ()));
+    // Nobody gave the conversation a picture, so it has the one of the other person.
+    wait(&ben, "the face in the list", |s| s.rooms.iter().any(|r| r.id == room && s.face(r) == Some(face.as_str())).then_some(()));
+    // One that failed, as without a connection, is tried again.
+    ben.send(Command::LoadPicture { source: "mxc://nowhere.invalid/nothing".into(), size: 128 });
+    ben.send(Command::LoadPicture { source: face.clone(), size: 128 });
+    wait(&ben, "the picture itself", |s| matches!(s.pictures.get(&*picture_key(&face, 128)), Some(Picture::Ready(_))).then_some(()));
+    drop(ben);
+    std::thread::sleep(Duration::from_secs(1));
+    let ben = start(&root.join("b"));
+    wait(&ben, "the face in the list after a restart", |s| s.rooms.iter().any(|r| r.id == room && s.face(r) == Some(face.as_str())).then_some(()));
+    no_errors(&[&ann, &ben]);
+    let _ = std::fs::remove_dir_all(root);
+}

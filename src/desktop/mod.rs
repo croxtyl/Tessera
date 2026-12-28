@@ -12,6 +12,24 @@ pub type Asked = Arc<dyn Fn(Ask) + Send + Sync>;
 static SHOWN: AtomicBool = AtomicBool::new(false);
 pub fn tray_shown() -> bool { SHOWN.load(Ordering::Relaxed) }
 
+/// Settings of the memory allocator, to be made before there are other threads. By default glibc gives each thread
+/// a pool of its own, up to eight per processor, and what is free in them is of no use to anybody else.
+pub fn thrift() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+        // Large blocks, such as pictures, go back to the system as soon as they aren't needed.
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 256 << 10);
+        libc::mallopt(libc::M_TRIM_THRESHOLD, 1 << 20);
+    }
+}
+
+/// Returns free memory to the system.
+pub fn give_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe { libc::malloc_trim(0); }
+}
+
 /// One running app per data folder: what its place to be reached at is called.
 fn place() -> String {
     use sha2::{Digest, Sha256};

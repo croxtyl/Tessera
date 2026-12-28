@@ -41,7 +41,7 @@ pub(super) fn timeline(ui: &mut Ui, view: &Timeline, desk: &mut Desk) -> bool {
     let area = ScrollArea::vertical().id_salt((&view.room, desk.thread, &view.focus)).auto_shrink(false).stick_to_bottom(view.focus.is_none()).show(ui, |ui| {
         Frame::new().inner_margin(Margin { left: 0, right: 8, top: 10, bottom: 14 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            if view.loading { ui.vertical_centered(|ui| ui.spinner()); }
+            if view.loading { ui.vertical_centered(spinner); }
             else if !view.at_start { ui.vertical_centered(|ui| if ui.button(t("Load older messages")).clicked() { desk.out.push(Command::LoadOlder { thread: desk.thread }); }); }
             let looks = (ui.available_width() as u32, settings.compact, (ui.ctx().pixels_per_point() * 100.0) as u32, settings.view.layout, settings.view.large_pictures);
             if heights.looks != looks { heights.looks = looks; heights.turn = heights.turn.wrapping_add(1); }
@@ -125,7 +125,7 @@ fn beginning(ui: &mut Ui, desk: &mut Desk) {
     Frame::new().inner_margin(Margin { left: GUTTER as i8, right: 16, top: 24, bottom: 16 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 6.0;
-        avatar(ui, &room.id, &room.name, room.avatar.as_deref(), 52.0, desk.pics);
+        avatar(ui, &room.id, &room.name, state.face(room), 52.0, desk.pics);
         ui.add(egui::Label::new(RichText::new(bidi::line(&room.name)).size(24.0).family(theme::bold_family())).wrap());
         if !room.topic.is_empty() { ui.add(egui::Label::new(RichText::new(bidi::line(&room.topic)).color(p.muted)).wrap()); }
         ui.label(RichText::new(t("This is where the conversation begins")).color(p.muted));
@@ -209,6 +209,8 @@ pub(super) fn message(ui: &mut Ui, m: &Message, follows: bool, last: bool, desk:
     // How wide a bubble has become is only known once it was drawn.
     let kept = egui::Id::unique(("bubble", &m.key, thread));
     let known = ui.data(|d| d.get_temp::<f32>(kept));
+    // Beside the message, where it takes no room: between the time and the text, or on the free side of a bubble.
+    let mut doubt = 0.0;
     let above = if irc { 1 } else if follows { if bubble { 10 } else { 0 } } else if compact { 4 } else { 14 };
     // Sensed underneath its contents, so links and buttons in it get their clicks.
     let response = ui.scope_builder(egui::UiBuilder::new().sense(Sense::click()), |ui| Frame::new().inner_margin(Margin { left: 0, right: 0, top: above, bottom: if bubble { 5 } else { 0 } }).show(ui, |ui| {
@@ -245,7 +247,7 @@ pub(super) fn message(ui: &mut Ui, m: &Message, follows: bool, last: bool, desk:
                     if quote.clicked() { desk.out.push(Command::OpenAt { room: desk.pics.state.timeline.room.clone(), event_id: r.event_id.clone() }); }
                 }
                 content(ui, m, desk);
-                if m.edited || m.warning.is_some() || m.delivery != Delivery::Sent { ui.horizontal_wrapped(|ui| {
+                if m.edited || m.delivery != Delivery::Sent { ui.horizontal_wrapped(|ui| {
                     if m.edited {
                         let edited = ui.add(egui::Label::new(RichText::new(format!("({})", t("Edited").to_lowercase())).size(12.0).color(p.muted)).sense(Sense::click())).on_hover_text(t("Show earlier versions")).on_hover_cursor(egui::CursorIcon::PointingHand);
                         if edited.clicked() && let Some(id) = &m.event_id { desk.out.push(Command::ShowHistory(id.clone())); }
@@ -259,7 +261,6 @@ pub(super) fn message(ui: &mut Ui, m: &Message, follows: bool, last: bool, desk:
                             if ui.small_button(t("Discard")).clicked() { desk.out.push(Command::Compose { action: compose::Action::GiveUp(m.key.clone()), reply_to: None, thread }); }
                         }
                     }
-                    if let Some(w) = &m.warning { ui.label(RichText::new(t("Unverified")).small().color(p.alert)).on_hover_text(w); }
                 }); }
                 if !m.reactions.is_empty() { ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = vec2(4.0, 4.0);
@@ -277,6 +278,7 @@ pub(super) fn message(ui: &mut Ui, m: &Message, follows: bool, last: bool, desk:
                 }
                 ui.add_space(3.0);
             }).response.rect;
+            doubt = if !bubble { corner.x + gutter - 10.0 } else if own { drawn.left() - 24.0 } else { drawn.right() + 24.0 };
             if bubble {
                 ui.painter().set(skin, egui::Shape::rect_filled(drawn.expand2(vec2(12.0, 5.0)), 14, if m.highlighted { p.tint } else if own { p.tint.lerp_to_gamma(p.raised, 0.35) } else { p.raised }));
                 if known.is_none_or(|k| (k - drawn.width()).abs() > 0.5) { ui.data_mut(|d| d.insert_temp(kept, drawn.width())); if own { ui.ctx().request_repaint(); } }
@@ -313,6 +315,16 @@ pub(super) fn message(ui: &mut Ui, m: &Message, follows: bool, last: bool, desk:
         // The face takes the place next to the name, so the time goes below it.
         let y = if follows || own { top + 11.0 } else { (top + 11.0).max(response.rect.top() + if compact { 45.0 } else { 55.0 }) };
         if follows || own || y < response.rect.bottom() + 6.0 { ui.painter().text(egui::pos2(response.rect.left() + if thread { 22.0 } else { 31.0 }, y), Align2::CENTER_CENTER, clock(m.time_ms), FontId::proportional(10.0), p.muted); }
+    }
+    if let Some(why) = &m.warning {
+        // The name stands before the text there.
+        if irc { doubt = response.rect.left() + 52.0; }
+        let spot = Rect::from_center_size(egui::pos2(doubt, top + 11.0), vec2(16.0, 16.0));
+        icon::paint(ui.painter(), icon::within(spot, 12.0), Icon::Alert, p.alert);
+        let why = i18n::said(why);
+        let hover = ui.interact(spot, ui.scope_id().with(("doubt", &m.key)), Sense::hover());
+        hover.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, &why));
+        hover.on_hover_text(&why);
     }
     readers(ui, m, area, desk.pics);
     let Some(id) = m.event_id.clone() else { return response };
@@ -540,7 +552,7 @@ fn image(ui: &mut Ui, media: &Media, desk: &mut Desk) {
                 *desk.dialog = Dialog::Picture(media.clone());
             }
         }
-        None if !matches!(desk.pics.state.pictures.get(source), Some(Picture::Failed)) && media.width > 0 => hold(ui, media, most),
+        None if !matches!(desk.pics.state.pictures.get(source), Some(Picture::Failed(_))) && media.width > 0 => hold(ui, media, most),
         None => file(ui, media, desk.out),
     }
 }
@@ -651,7 +663,7 @@ fn video(ui: &mut Ui, media: &Media, desk: &mut Desk) {
             let texture = desk.pics.upload(ui.ctx(), "call:video", frame);
             ui.add(egui::Image::new(&texture).max_size(most).corner_radius(8));
         }
-        None => { ui.spinner(); }
+        None => { spinner(ui); }
     }
     ui.horizontal(|ui| {
         play_button(ui, media, Some(now), desk.out);

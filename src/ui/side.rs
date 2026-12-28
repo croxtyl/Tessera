@@ -34,8 +34,8 @@ impl Interface {
                 });
             }
             Side::Polls => {
-                let Some((_, polls, going)) = state.polls.as_ref().filter(|p| p.0 == room.id) else { ui.spinner(); return };
-                if *going { ui.horizontal(|ui| { ui.spinner(); ui.label(t("Searching…")); }); }
+                let Some((_, polls, going)) = state.polls.as_ref().filter(|p| p.0 == room.id) else { spinner(ui); return };
+                if *going { ui.horizontal(|ui| { spinner(ui); ui.label(t("Searching…")); }); }
                 else if polls.is_empty() { empty(ui, t("There are no polls in this room.")); }
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| for poll in polls {
                     let clicked = ui.push_id(&poll.event_id, |ui| row(ui, &poll.question, &format!("{}  {}  {}", poll.sender, when(poll.time_ms), if poll.closed { t("Ended") } else { t("Running") }))).inner;
@@ -65,7 +65,7 @@ impl Interface {
                     out.push(Command::Search { query, room: (!self.looking.everywhere).then(|| room.id.clone()) });
                 }
                 if let Some(settings) = settings { out.push(Command::Configure(settings)); }
-                if state.search.running { ui.horizontal(|ui| { ui.spinner(); ui.label(t("Searching…")); }); }
+                if state.search.running { ui.horizontal(|ui| { spinner(ui); ui.label(t("Searching…")); }); }
                 else if !state.search.query.is_empty() && state.search.results.is_empty() { empty(ui, &tf("Nothing found for “{}”.", &[&state.search.query])); }
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| for (i, found) in state.search.results.iter().enumerate() {
                     let place = state.rooms.iter().find(|r| r.id == found.room).filter(|_| self.looking.everywhere).map(|r| format!("  {}", r.name)).unwrap_or_default();
@@ -81,7 +81,7 @@ impl Interface {
         let p = palette(ui.ctx());
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.vertical_centered(|ui| {
-                avatar(ui, &room.id, &room.name, room.avatar.as_deref(), 80.0, pics);
+                avatar(ui, &room.id, &room.name, state.face(room), 80.0, pics);
                 ui.add_space(6.0);
                 ui.add(egui::Label::new(RichText::new(bidi::line(&room.name)).size(20.0).family(theme::bold_family())).wrap());
                 let (icon, text, color) = if room.encrypted { (Icon::Lock, t("End-to-end encrypted"), p.accent) } else { (Icon::LockOff, t("Not encrypted"), p.muted) };

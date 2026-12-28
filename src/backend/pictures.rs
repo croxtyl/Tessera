@@ -7,8 +7,8 @@ use std::sync::{Arc, LazyLock};
 use tokio::sync::Semaphore;
 
 /// How much decoded pictures may take, and what is left when that is too much.
-const FULL: usize = 224 << 20;
-const TRIMMED: usize = 160 << 20;
+const FULL: usize = 96 << 20;
+const TRIMMED: usize = 64 << 20;
 /// Decoding is the memory peak, so only a few run at once.
 static SLOTS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(4));
 
@@ -21,7 +21,7 @@ fn trim(pictures: &mut std::collections::BTreeMap<String, Picture>) {
     let weight = |p: &Picture| if let Picture::Ready(f) = p { f.pixels.len() } else { 0 };
     let mut total: usize = pictures.values().map(weight).sum();
     if total <= FULL && pictures.len() < 5_000 { return; }
-    let mut order: Vec<(u64, String, usize)> = pictures.iter().filter_map(|(k, p)| match p { Picture::Ready(f) => Some((f.used(), k.clone(), weight(p))), Picture::Failed => Some((0, k.clone(), 0)), Picture::Loading => None }).collect();
+    let mut order: Vec<(u64, String, usize)> = pictures.iter().filter_map(|(k, p)| match p { Picture::Ready(f) => Some((f.used(), k.clone(), weight(p))), Picture::Failed(_) => Some((0, k.clone(), 0)), Picture::Loading => None }).collect();
     order.sort_unstable();
     for (used, key, size) in order {
         if total <= TRIMMED && used > 0 { break; }
@@ -40,7 +40,7 @@ pub fn load(client: Client, shared: Shared, source: String, size: u32) {
         let _slot = SLOTS.acquire().await;
         let picture = match fetch(&client, &source, size).await {
             Ok(frame) => Picture::Ready(Arc::new(frame)),
-            Err(e) => { tracing::info!("picture unavailable: {e:#}"); Picture::Failed }
+            Err(e) => { tracing::info!("picture unavailable: {e:#}"); Picture::Failed(crate::model::now_ms()) }
         };
         shared.update(|s| { s.pictures.insert(key, picture); trim(&mut s.pictures); });
     });
@@ -87,8 +87,16 @@ async fn fetch(client: &Client, key: &str, size: u32) -> Result<Frame> {
     let source = source(key)?;
     // Servers can't resize what they can't read.
     let format = if size > LARGE || matches!(source, MediaSource::Encrypted(_)) { MediaFormat::File } else { MediaFormat::Thumbnail(MediaThumbnailSettings::new(size.into(), size.into())) };
-    let bytes = client.media().get_media_content(&MediaRequestParameters { source, format }, true).await?;
-    tokio::task::spawn_blocking(move || decode(&bytes, size)).await?
+    let small = matches!(format, MediaFormat::Thumbnail(_));
+    let get = async |format| {
+        let bytes = client.media().get_media_content(&MediaRequestParameters { source: source.clone(), format }, true).await?;
+        tokio::task::spawn_blocking(move || decode(&bytes, size)).await?
+    };
+    match get(format).await {
+        // Some servers can't make every picture smaller, or do it in a format that isn't known here.
+        Err(e) if small && e.downcast_ref::<matrix_sdk::Error>().is_none_or(|e| e.as_client_api_error().is_some()) => get(MediaFormat::File).await,
+        found => found,
+    }
 }
 
 fn decode(bytes: &[u8], size: u32) -> Result<Frame> {
@@ -130,9 +138,9 @@ mod tests {
     #[test]
     fn the_least_used_pictures_go_first() {
         let mut kept = std::collections::BTreeMap::new();
-        for i in 0..20u64 { let frame = Frame::new(1, 1, 1, vec![0; 16 << 20]); frame.touch(i + 1); kept.insert(i.to_string(), Picture::Ready(Arc::new(frame))); }
+        for i in 0..20u64 { let frame = Frame::new(1, 1, 1, vec![0; 8 << 20]); frame.touch(i + 1); kept.insert(i.to_string(), Picture::Ready(Arc::new(frame))); }
         kept.insert("waiting".into(), Picture::Loading);
         trim(&mut kept);
-        assert!(kept.len() == 11 && kept.contains_key("19") && kept.contains_key("10") && !kept.contains_key("9") && kept.contains_key("waiting"));
+        assert!(kept.len() == 9 && kept.contains_key("19") && kept.contains_key("12") && !kept.contains_key("11") && kept.contains_key("waiting"));
     }
 }

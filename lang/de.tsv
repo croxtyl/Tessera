@@ -182,7 +182,6 @@ Sending…	Wird gesendet…
 Not sent	Nicht gesendet
 Try again	Erneut versuchen
 Seen by {}	Gesehen von {}
-Unverified	Nicht verifiziert
 More	Mehr
 Reply in thread	Im Thread antworten
 Reply	Antworten
@@ -835,3 +834,8 @@ If a page there asks for a code, type these letters.	Wenn dort eine Seite nach e
 If the page asks for a code, type the letters that the other device shows.	Wenn die Seite nach einem Code fragt, gib die Buchstaben ein, die das andere Gerät zeigt.
 Later	Später
 the other device can't compare pictures	Das andere Gerät kann keine Bilder vergleichen
+Show the last message below each conversation	Letzte Nachricht unter jeder Unterhaltung zeigen
+The sender of this message could not be confirmed	Der Absender dieser Nachricht konnte nicht bestätigt werden
+This message came from a device that isn't verified	Diese Nachricht kam von einem Gerät, das nicht verifiziert ist
+This message wasn't encrypted	Diese Nachricht war nicht verschlüsselt
+Tessera is already running with this data	Tessera läuft bereits mit diesen Daten

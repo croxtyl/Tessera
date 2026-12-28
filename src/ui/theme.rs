@@ -151,6 +151,19 @@ pub fn bold_family() -> FontFamily { FontFamily::Name("bold".into()) }
 /// the coloured font goes first. It also has digits, so it isn't for anything else.
 pub fn face_family(key: &str) -> FontFamily { if emojis::get(key).is_some() { FontFamily::Name("faces".into()) } else { FontFamily::Proportional } }
 
+/// A font of the system. Only the parts of it that are used get into memory, and other programs share them. It stays
+/// until the end, as fonts do, so each file is opened once.
+fn mapped(path: &str) -> Option<&'static [u8]> {
+    static OPEN: std::sync::Mutex<Vec<(String, &'static [u8])>> = std::sync::Mutex::new(Vec::new());
+    let mut open = OPEN.lock().unwrap();
+    if let Some(found) = open.iter().find(|f| f.0 == path) { return Some(found.1); }
+    // Installing a newer font replaces the file instead of writing into it, so what is mapped doesn't change.
+    let map = unsafe { memmap2::Mmap::map(&std::fs::File::open(path).ok()?) }.ok()?;
+    let bytes: &'static [u8] = Box::leak(Box::new(map));
+    open.push((path.into(), bytes));
+    Some(bytes)
+}
+
 /// Any installed font that has the letter, as fontconfig tells, for when the system's own choice has none.
 pub fn any_font(wanted: &egui::epaint::text::FallbackRequest<'_>) -> Option<egui::epaint::text::FontInsert> {
     static TRIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -162,7 +175,7 @@ pub fn any_font(wanted: &egui::epaint::text::FallbackRequest<'_>) -> Option<egui
     let plain = |l: &&str| l.contains("Regular");
     let (file, index) = found.lines().filter(plain).min().or_else(|| found.lines().min())?.split_once('\t')?;
     let index: u32 = index.parse().ok()?;
-    let mut data = FontData::from_owned(std::fs::read(file).ok()?);
+    let mut data = FontData::from_static(mapped(file)?);
     data.index = index & 0xffff;
     let families = vec![egui::epaint::text::InsertFontFamily { family: wanted.family.clone(), priority: egui::epaint::text::FontPriority::Lowest }];
     Some(egui::epaint::text::FontInsert::new(&format!("{file}:{index}"), data, families))
@@ -189,8 +202,8 @@ fn fonts(ctx: &Context, own: &str) {
         ("more", [r"C:\Windows\Fonts\segoeui.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf", "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"]),
         ("emoji", [r"C:\Windows\Fonts\seguiemj.ttf", "/usr/share/fonts/noto/NotoColorEmoji.ttf", "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"]),
     ] {
-        if let Some(bytes) = paths.iter().find_map(|p| std::fs::read(p).ok()) {
-            fonts.font_data.insert(name.into(), Arc::new(FontData::from_owned(bytes)));
+        if let Some(bytes) = paths.iter().find_map(|p| mapped(p)) {
+            fonts.font_data.insert(name.into(), Arc::new(FontData::from_static(bytes)));
             family.push(name.into());
         }
     }

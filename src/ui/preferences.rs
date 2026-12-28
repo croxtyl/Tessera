@@ -158,7 +158,7 @@ fn account(ui: &mut Ui, page: &mut Page, state: &State, pics: &mut Pictures, don
 fn sessions(ui: &mut Ui, page: &mut Page, state: &State, done: &mut bool, out: &mut Vec<Command>) {
     let p = palette(ui.ctx());
     if ui.button(t("Sign in on another device")).on_hover_text(t("Shows a code for it to scan. It gets your message keys, too.")).clicked() { out.push(Command::ShareSignIn); }
-    if state.devices.is_empty() { ui.spinner(); }
+    if state.devices.is_empty() { spinner(ui); }
     if !page.picked.is_empty() && ui.button(RichText::new(tf("Sign out selected ({})", &[&page.picked.len().to_string()])).color(p.alert)).clicked() { page.ask = Some(Ask::Devices(page.picked.clone())); }
     for d in &state.devices {
         Frame::new().fill(p.raised).corner_radius(8).inner_margin(Margin::same(10)).show(ui, |ui| {
@@ -240,6 +240,7 @@ fn look(ui: &mut Ui, page: &mut Page, settings: &mut Settings) {
         for (value, name) in [(Layout::Modern, t("Modern")), (Layout::Bubbles, t("Message bubbles")), (Layout::Irc, "IRC")] { ui.selectable_value(&mut settings.view.layout, value, name); }
     });
     ui.checkbox(&mut settings.compact, t("Compact layout"));
+    ui.add_enabled(!settings.compact, egui::Checkbox::new(&mut settings.last_messages, t("Show the last message below each conversation")));
     let zoom = |z: f32| format!("{:.0}%", z * 100.0);
     ui.horizontal(|ui| { ui.label(t("Size")); egui::ComboBox::from_id_salt("zoom").selected_text(zoom(settings.zoom)).show_ui(ui, |ui| for z in [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0] { ui.selectable_value(&mut settings.zoom, z, zoom(z)); }); });
     ui.horizontal(|ui| {

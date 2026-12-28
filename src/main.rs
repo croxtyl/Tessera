@@ -1,10 +1,15 @@
 // A console window would open next to the app.
 #![cfg_attr(windows, windows_subsystem = "windows")]
-use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex}, time::{Duration, Instant}};
+use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}, time::{Duration, Instant}};
 use tessera::{backend::{Backend, Command}, desktop, model::Ask, ui::{Interface, theme}};
 
+/// Whether nobody looks closely: the window isn't in use, and nothing in it moves.
+static CALM: AtomicBool = AtomicBool::new(false);
+/// Counts the changes that the backend reported.
+static NEWS: AtomicU64 = AtomicU64::new(0);
+
 /// One window. The rest outlives it, as closing the window can leave the app in the tray.
-struct App { backend: Rc<Backend>, interface: Rc<RefCell<Interface>>, leaving: Rc<RefCell<bool>>, title: String }
+struct App { backend: Rc<Backend>, interface: Rc<RefCell<Interface>>, leaving: Rc<RefCell<bool>>, title: String, /** What of [`NEWS`] was drawn. */ drawn: u64 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -27,9 +32,14 @@ impl eframe::App for App {
             let ends = *self.leaving.borrow() || !desktop::tray_shown() || !state.settings.tray;
             if ends && self.interface.borrow_mut().hold_quit(&state) { ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose); }
         }
-        self.backend.set_focused(ui.input(|i| i.viewport().focused.unwrap_or(true)));
+        let focused = ui.input(|i| i.viewport().focused.unwrap_or(true));
+        self.backend.set_focused(focused);
+        // Sizes that only became known while drawing are right in the picture after that.
+        let news = NEWS.load(Ordering::Relaxed);
+        if news != self.drawn { self.drawn = news; ui.ctx().request_repaint_after(Duration::from_millis(5)); }
         let (commands, unread) = {
             let state = self.backend.state();
+            CALM.store(!focused && state.call.is_none() && state.playback.is_none() && state.recording.is_none(), Ordering::Relaxed);
             (self.interface.borrow_mut().show(ui, &state), state.rooms.iter().filter(|r| !r.muted).map(|r| r.mentions).sum::<u64>())
         };
         let title = if unread > 0 { format!("Tessera ({unread})") } else { "Tessera".into() };
@@ -102,6 +112,7 @@ fn wait_in_tray(backend: &Backend) -> bool {
 }
 
 fn main() -> eframe::Result {
+    desktop::thrift();
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "warn".into())).init();
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if tessera::pdf::child(&arguments) { return Ok(()); }
@@ -121,7 +132,11 @@ fn main() -> eframe::Result {
 
     let shown = Arc::new(Mutex::new(None::<egui::Context>));
     let (window_now, main) = (shown.clone(), std::thread::current());
-    let backend = Rc::new(Backend::start(move || match &*window_now.lock().unwrap() { Some(ctx) => ctx.request_repaint(), None => main.unpark() }));
+    let backend = Rc::new(Backend::start(move || match &*window_now.lock().unwrap() { Some(ctx) => {
+        NEWS.fetch_add(1, Ordering::Relaxed);
+        // Changes come in bursts, and one picture is enough for all of them.
+        ctx.request_repaint_after(Duration::from_millis(if CALM.load(Ordering::Relaxed) { 100 } else { 5 }));
+    } None => main.unpark() }));
     if !link.is_empty() { backend.ask(Ask::Link(link)); }
     let (interface, leaving) = (Rc::new(RefCell::new(Interface::new())), Rc::new(RefCell::new(false)));
 
@@ -134,7 +149,7 @@ fn main() -> eframe::Result {
         if !minimized && !wait_in_tray(&backend) { return Ok(()); }
     }
     loop {
-        let app = App { backend: backend.clone(), interface: interface.clone(), leaving: leaving.clone(), title: "Tessera".into() };
+        let app = App { backend: backend.clone(), interface: interface.clone(), leaving: leaving.clone(), title: "Tessera".into(), drawn: 0 };
         let now = shown.clone();
         // Some of its parts panic when there is no way to draw.
         let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| eframe::run_native("Tessera", window(), Box::new(move |cc| {

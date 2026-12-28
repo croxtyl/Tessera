@@ -42,12 +42,12 @@ impl Interface {
                 ui.set_height((ui.ctx().content_rect().height() - 200.0).clamp(240.0, 560.0));
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     ui.set_width(ui.available_width() - 12.0);
-                    if details.is_none() && !matches!(page.tab, Tab::General | Tab::Notifications) { ui.spinner(); return; }
+                    if details.is_none() && !matches!(page.tab, Tab::General | Tab::Notifications) { spinner(ui); return; }
                     let d = details.cloned().unwrap_or_default();
                     match page.tab {
                         Tab::General => {
                             ui.horizontal(|ui| {
-                                avatar(ui, &room.id, &room.name, room.avatar.as_deref(), 56.0, pics);
+                                avatar(ui, &room.id, &room.name, state.face(room), 56.0, pics);
                                 if ui.add_enabled(allowed("m.room.avatar"), egui::Button::new(t("Change picture"))).clicked() { let room = room.id.clone(); picker::ask(ui.ctx(), picker::Kind::Picture, move |mut paths| Some(picker::Choice::Do(Command::Room { room, action: Action::SetPicture(Some(paths.pop()?)) }))); }
                                 if room.avatar.is_some() && ui.add_enabled(allowed("m.room.avatar"), egui::Button::new(t("Remove picture"))).clicked() { out.push(act(Action::SetPicture(None))); }
                             });

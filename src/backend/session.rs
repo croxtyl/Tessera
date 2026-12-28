@@ -2,10 +2,10 @@
 use super::keyring;
 use anyhow::{Context, Result, bail};
 use matrix_sdk::{
-    AuthSession, Client, SessionMeta, SessionTokens, ThreadingSupport, authentication::{matrix::MatrixSession, oauth::OAuthSession},
+    AuthSession, Client, SessionMeta, SessionTokens, SqliteStoreConfig, ThreadingSupport, authentication::{matrix::MatrixSession, oauth::OAuthSession},
     encryption::{BackupDownloadStrategy, EncryptionSettings}, search_index::SearchIndexStoreKind,
 };
-use matrix_sdk_base::crypto::CollectStrategy;
+use matrix_sdk_base::{crypto::CollectStrategy, cross_process_lock::CrossProcessLockConfig};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::{Path, PathBuf}};
 
@@ -67,12 +67,35 @@ pub fn private_folder(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Makes sure that no other copy of the app uses this folder, for as long as this one runs. The system lets go of
+/// the lock by itself, even after a crash. False if this kind of disk has no locks.
+fn own(dir: &Path) -> Result<bool> {
+    static OWNED: std::sync::Mutex<Vec<(PathBuf, fs::File)>> = std::sync::Mutex::new(Vec::new());
+    let mut owned = OWNED.lock().unwrap();
+    if owned.iter().any(|o| o.0 == dir) { return Ok(true); }
+    private_folder(dir)?;
+    let file = fs::File::options().create(true).truncate(false).write(true).open(dir.join("in-use"))?;
+    // One that was just closed may need a moment to finish.
+    for _ in 0..30 {
+        match file.try_lock() {
+            Ok(()) => { owned.push((dir.to_owned(), file)); return Ok(true); }
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(fs::TryLockError::Error(e)) => { tracing::warn!("can't lock the data folder: {e}"); return Ok(false); }
+        }
+    }
+    bail!("Tessera is already running with this data")
+}
+
 async fn build(dir: &Path, homeserver: &str, store: &str, passphrase: &str) -> Result<Client> {
     let trusted = crate::settings::load(dir).only_verified;
+    // Otherwise the SDK writes to the disk twenty times a second, to tell other copies that the keys are in use.
+    let alone = if own(dir)? { CrossProcessLockConfig::SingleProcess } else { CrossProcessLockConfig::multi_process("main") };
     Ok(Client::builder()
         .with_room_key_recipient_strategy(if trusted { CollectStrategy::OnlyTrustedDevices } else { CollectStrategy::default() })
         .server_name_or_homeserver_url(homeserver)
-        .sqlite_store(dir.join(store), Some(passphrase))
+        // By default there may be four connections per processor for each of the four databases, each with a cache of 2 MB.
+        .sqlite_store_with_config_and_cache_path(SqliteStoreConfig::new(dir.join(store)).passphrase(Some(passphrase)).pool_max_size(4).cache_size(1_000_000).journal_size_limit(4_000_000), None::<PathBuf>)
+        .cross_process_store_config(alone)
         .handle_refresh_tokens()
         // Fills the search index with what was said while the app was closed.
         .with_enable_automatic_back_pagination(true)
@@ -153,6 +176,7 @@ pub async fn restore(dir: &Path) -> Result<Option<Client>> {
         #[cfg(windows)] sweep(dir, None);
         return Ok(None);
     }
+    own(dir)?;
     let (saved, secrets) = load(dir)?;
     #[cfg(windows)] sweep(dir, Some(&saved.store));
     private_folder(dir)?;
@@ -205,4 +229,23 @@ pub fn forget(dir: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_one_app_uses_a_folder() {
+        let dir = std::env::temp_dir().join(format!("tessera-own-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        // As if another one were running.
+        let other = fs::File::create(dir.join("in-use")).unwrap();
+        other.try_lock().unwrap();
+        assert!(own(&dir).unwrap_err().to_string().contains("already running"));
+        drop(other);
+        assert!(own(&dir).unwrap() && own(&dir).unwrap());
+        assert!(fs::File::open(dir.join("in-use")).unwrap().try_lock().is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
 }

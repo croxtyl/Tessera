@@ -74,6 +74,8 @@ pub struct Settings {
     pub language: String,
     pub zoom: f32,
     pub compact: bool,
+    /// Whether the list of conversations shows what was said last.
+    pub last_messages: bool,
     pub order: Order,
     /// Sections of the room list that are closed.
     pub closed: std::collections::BTreeSet<String>,
@@ -132,7 +134,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            look: Look::System, language: String::new(), zoom: 1.0, compact: false, order: Order::Activity, closed: Default::default(), show_joins: true, clock_24h: true, enter_sends: true, markdown: true,
+            look: Look::System, language: String::new(), zoom: 1.0, compact: false, last_messages: true, order: Order::Activity, closed: Default::default(), show_joins: true, clock_24h: true, enter_sends: true, markdown: true,
             send_receipts: true, send_typing: true, link_previews: true, link_previews_encrypted: false, load_pictures: true, notifications: true,
             notification_text: true, sounds: true, tray: true, autostart: false, spelling: true, dictionary: String::new(), developer: false, new_calls: false, relay_only: false, only_verified: false, open_links: false,
             microphone: String::new(), speaker: String::new(), camera: String::new(), calls: Calls::default(), view: View::default(), writing: Writing::default(),

@@ -3,7 +3,7 @@ use egui::{Color32, CornerRadius, Painter, Pos2, Rect, Shape, Stroke, StrokeKind
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Icon {
-    Attach, Bell, BellOff, Chat, Close, Collapse, Compose, Copy, Devices, Down, Download, Edit, Emoji, Expand, Explore, Export, Eye, File, Flag, Forward, Grid, Hand, HangUp, Home, Info,
+    Alert, Attach, Bell, BellOff, Chat, Close, Collapse, Compose, Copy, Devices, Down, Download, Edit, Emoji, Expand, Explore, Export, Eye, File, Flag, Forward, Grid, Hand, HangUp, Home, Info,
     Key, Leave, Link, Location, Lock, LockOff, Mic, MicOff, More, Pause, People, Person, Pin, Play, Plus, Poll, React, Reply, Right, Screen, Search, Send, Settings, Shield, Sort, Spotlight, Star, Threads, Trash, Video, VideoOff, Voice, Widget,
 }
 
@@ -46,6 +46,7 @@ pub(super) fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     let slash = || pen.line(&[(4.0, 4.0), (20.0, 20.0)]);
     let bubble = || pen.closed(&[(5.0, 4.5), (19.0, 4.5), (20.5, 6.0), (20.5, 15.0), (19.0, 16.5), (8.5, 16.5), (3.5, 20.5), (3.5, 6.0)]);
     match icon {
+        Icon::Alert => { pen.ring(12.0, 12.0, 9.5); pen.line(&[(12.0, 7.0), (12.0, 12.8)]); pen.dot(12.0, 16.6, 1.5); }
         Icon::Attach => {
             pen.line(&[(19.5, 11.0), (11.5, 19.0)]);
             pen.arc(8.0, 15.5, 4.95, 45.0, 225.0);

@@ -55,6 +55,8 @@ fontdb = "0.23"
 iana-time-zone = "0.1"
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 hayro = "0.10.0"
+memmap2 = "0.9"
+rustc-hash = "2"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

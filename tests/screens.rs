@@ -734,3 +734,94 @@ fn files_polls_and_searches() {
     h.run_steps(2);
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::Read { page: 1, .. })));
 }
+
+#[test]
+fn doubtful_messages_have_a_small_sign() {
+    for (layout, name) in [(tessera::settings::Layout::Modern, "doubt-modern.png"), (tessera::settings::Layout::Bubbles, "doubt-bubbles.png"), (tessera::settings::Layout::Irc, "doubt-irc.png")] {
+        let mut state = sample();
+        state.settings.view.layout = layout;
+        for (n, who, words) in [(7, "Ada", "From my old laptop"), (8, "Ada", "And one more"), (9, "Mira", "Mine from elsewhere")] {
+            let mut m = message(n, who, text(words));
+            m.warning = Some("This message came from a device that isn't verified".into());
+            state.timeline.rows.push(Row::Message(Box::new(m)));
+        }
+        let (mut h, _) = open(state, egui::Theme::Dark);
+        assert!(h.query_by_label("Unverified").is_none());
+        assert_eq!(h.get_all_by_label("This message came from a device that isn't verified").count(), 3);
+        shot(&mut h, name);
+    }
+}
+
+#[derive(Debug)]
+struct Dropped(std::path::PathBuf);
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path { &self.0 }
+    fn bytes(&self) -> Result<Vec<u8>, String> { std::fs::read(&self.0).map_err(|e| e.to_string()) }
+}
+
+#[test]
+fn enter_sends_files() {
+    let file = std::env::temp_dir().join(format!("tessera-enter-{}.txt", std::process::id()));
+    std::fs::write(&file, "hello").unwrap();
+    let (mut h, sent) = open(sample(), egui::Theme::Dark);
+    // Something is being written, and must stay where it is.
+    write(&mut h, "half a thought");
+    h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped(file.clone())));
+    h.run_steps(3);
+    h.get_by_label("Send this file?");
+    shot(&mut h, "upload.png");
+    h.event(egui::Event::Text("look".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.query_by_label("Send this file?").is_none());
+    let files = |sent: &Sent| sent.borrow().iter().filter_map(|c| if let Command::Compose { action: tessera::backend::compose::Action::File { path, caption, .. }, .. } = c { Some((path.clone(), caption.clone())) } else { None }).collect::<Vec<_>>();
+    let got = files(&sent);
+    assert!(got.len() == 1 && got[0] == (file.clone(), "look".to_owned()), "{got:?}");
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::Send { .. })));
+    // The next Enter sends the words.
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Send { text, .. } if text == "half a thought")));
+    let _ = std::fs::remove_file(file);
+}
+
+#[test]
+fn last_messages_can_be_hidden() {
+    let mut state = sample();
+    state.settings.last_messages = false;
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    shot(&mut h, "no-last-messages.png");
+    h.get_by_label("Order and sections").click();
+    h.run_steps(3);
+    h.get_by_label("Show the last message below each conversation").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Configure(s) if s.last_messages)));
+}
+
+#[test]
+fn faces_come_from_the_other_person_and_are_tried_again() {
+    let mut state = sample();
+    state.rooms[1].other = Some("mxc://x/jonas".into());
+    let wanted = |sent: &Sent| sent.borrow().iter().any(|c| matches!(c, Command::LoadPicture { source, .. } if source == "mxc://x/jonas"));
+    assert!(wanted(&open(state.clone(), egui::Theme::Dark).1));
+    state.pictures.insert("mxc://x/jonas".into(), Picture::Failed(now_ms()));
+    assert!(!wanted(&open(state.clone(), egui::Theme::Dark).1));
+    state.pictures.insert("mxc://x/jonas".into(), Picture::Failed(now_ms() - RETRY_MS - 1));
+    assert!(wanted(&open(state, egui::Theme::Dark).1));
+}
+
+#[test]
+fn enter_sends_no_files_to_a_changed_identity() {
+    let mut state = sample();
+    state.changed = vec![Changed { user_id: "@ada:x".into(), name: "Ada".into(), verified: true }];
+    let open_room = state.timeline.room.clone();
+    state.rooms.iter_mut().find(|r| r.id == open_room).unwrap().encrypted = true;
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    h.input_mut().dropped_files.push(std::sync::Arc::new(Dropped("/tmp/nothing.txt".into())));
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    h.get_by_label("Send this file?");
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::Compose { .. })));
+}

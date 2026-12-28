@@ -4,10 +4,14 @@ use std::{collections::HashMap, sync::{LazyLock, RwLock}};
 
 pub const LANGUAGES: [(&str, &str); 5] = [("en", "English"), ("de", "Deutsch"), ("es", "Español"), ("fr", "Français"), ("pl", "Polski")];
 
-type Table = HashMap<&'static str, &'static str>;
-static TABLES: LazyLock<HashMap<&'static str, Table>> = LazyLock::new(|| [
-    ("de", include_str!("../lang/de.tsv")), ("es", include_str!("../lang/es.tsv")), ("fr", include_str!("../lang/fr.tsv")), ("pl", include_str!("../lang/pl.tsv")),
-].into_iter().map(|(code, text)| (code, text.lines().filter_map(|l| l.split_once('\t')).collect())).collect());
+// Looked at for every text in every picture, and never filled by strangers.
+type Table = HashMap<&'static str, &'static str, rustc_hash::FxBuildHasher>;
+fn table(text: &'static str) -> Table { text.lines().filter_map(|l| l.split_once('\t')).collect() }
+/// Each is only read once it is wanted.
+static TABLES: [(&str, LazyLock<Table>); 4] = [
+    ("de", LazyLock::new(|| table(include_str!("../lang/de.tsv")))), ("es", LazyLock::new(|| table(include_str!("../lang/es.tsv")))),
+    ("fr", LazyLock::new(|| table(include_str!("../lang/fr.tsv")))), ("pl", LazyLock::new(|| table(include_str!("../lang/pl.tsv")))),
+];
 static CURRENT: RwLock<Option<&'static Table>> = RwLock::new(None);
 static LOCALE: RwLock<chrono::Locale> = RwLock::new(chrono::Locale::en_GB);
 
@@ -22,8 +26,8 @@ pub fn system() -> String {
 /// `code` may be empty, which takes the system's language.
 pub fn set(code: &str) {
     let code = if code.is_empty() { system().split('_').next().unwrap_or_default().to_owned() } else { code.to_owned() };
-    // English needs no table, and the others are only read when wanted.
-    let table = (LANGUAGES.iter().any(|l| l.0 == code) && code != "en").then(|| TABLES.get(code.as_str())).flatten();
+    // English needs none.
+    let table = TABLES.iter().find(|t| t.0 == code).map(|t| &*t.1);
     *CURRENT.write().unwrap() = table;
     *LOCALE.write().unwrap() = match code.as_str() { "de" => chrono::Locale::de_DE, "es" => chrono::Locale::es_ES, "fr" => chrono::Locale::fr_FR, "pl" => chrono::Locale::pl_PL, _ => chrono::Locale::en_GB };
 }
@@ -57,7 +61,7 @@ mod tests {
     fn translations_fit_their_originals() {
         for (code, table) in TABLES.iter() {
             assert!(!table.is_empty(), "{code}");
-            for (from, to) in table { assert_eq!(from.matches("{}").count(), to.matches("{}").count(), "{code}: {from}"); assert!(!to.trim().is_empty(), "{code}: {from}"); }
+            for (from, to) in table.iter() { assert_eq!(from.matches("{}").count(), to.matches("{}").count(), "{code}: {from}"); assert!(!to.trim().is_empty(), "{code}: {from}"); }
         }
     }
 

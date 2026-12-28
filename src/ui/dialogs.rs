@@ -13,7 +13,7 @@ pub(super) enum Dialog {
     Delete { event_id: String, thread: bool },
     Person(String), Role { user: String, value: i64, own: bool }, Kick { user: String, reason: String, ban: bool }, Sweep(String),
     Forward { event_id: String, search: String, /** The rooms that have it already. */ sent: Vec<String> }, Quit, Report { event_id: Option<String>, reason: String }, Picture(Media),
-    Upload { paths: Vec<PathBuf>, caption: String, thread: bool },
+    Upload { paths: Vec<PathBuf>, caption: String, thread: bool, /** Just opened. */ new: bool },
     Poll { question: String, answers: Vec<String>, many: bool, secret: bool, thread: bool },
     Place { at: String, label: String, thread: bool }, Stickers { thread: bool },
     /// A new section if there is no tag yet.
@@ -24,6 +24,8 @@ pub(super) enum Dialog {
 
 impl Dialog {
     pub fn tools() -> Self { Self::Tools { kind: String::new(), key: String::new(), content: "{}".into(), state: false } }
+
+    pub fn upload(paths: Vec<PathBuf>, thread: bool) -> Self { Self::Upload { paths, caption: String::new(), thread, new: true } }
 
     fn width(&self) -> f32 { match self { Self::Settings | Self::Room => 920.0, Self::Picture(_) => 900.0, Self::Tools { .. } | Self::Help => 560.0, _ => 440.0 } }
 }
@@ -290,10 +292,10 @@ impl Interface {
                             let clicked = if actual { ScrollArea::both().max_height(room.y).show(ui, |ui| ui.add(egui::Image::new(&texture).fit_to_original_size(1.0 / ui.ctx().pixels_per_point()).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::ZoomOut).clicked()).inner }
                                 else { ui.vertical_centered(|ui| ui.add(egui::Image::new(&texture).max_size(room).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::ZoomIn).clicked()).inner };
                             if clicked { ui.data_mut(|d| d.insert_temp(whole, !actual)); }
-                        } else { ui.vertical_centered(|ui| ui.spinner()); }
+                        } else { ui.vertical_centered(spinner); }
                     }
                 }
-                Dialog::Upload { paths, caption, thread } => {
+                Dialog::Upload { paths, caption, thread, new } => {
                     ui.heading(if paths.len() == 1 { t("Send this file?") } else { t("Send these files?") });
                     ScrollArea::vertical().max_height(180.0).show(ui, |ui| paths.retain(|path| ui.horizontal(|ui| {
                         let keep = !ui.small_button("✕").clicked();
@@ -301,11 +303,16 @@ impl Interface {
                         ui.label(RichText::new(size(path.metadata().map_or(0, |m| m.len()))).small().color(p.muted));
                         keep
                     }).inner));
-                    entry(ui, t("Caption (optional)"), caption);
+                    let field = entry(ui, t("Caption (optional)"), caption);
+                    // Enter sends right away, unless one of the buttons was chosen with the keyboard.
+                    let elsewhere = ui.memory(|m| m.focused()).is_some_and(|f| f != field.id);
+                    let enter = !elsewhere && !*new && ui.input(|i| i.key_pressed(Key::Enter));
+                    if std::mem::take(new) { field.request_focus(); }
                     if paths.is_empty() { done = true; }
-                    else if primary(ui, t("Send"), 120.0) {
+                    else if ui.add_enabled_ui(!state.blocked(), |ui| primary(ui, t("Send"), 120.0)).inner || enter && !state.blocked() {
                         let composer = if *thread { &mut self.thread } else { &mut self.main };
                         let mut reply_to = composer.reply.take().map(|r| r.0);
+                        composer.focus = true;
                         // The caption and the reply belong to the first file.
                         for (i, path) in paths.drain(..).enumerate() { out.push(Command::Compose { action: compose::Action::File { path, caption: if i == 0 { caption.trim().into() } else { String::new() }, clean: state.settings.writing.clean_pictures }, reply_to: reply_to.take(), thread: *thread }); }
                         done = true;
@@ -486,7 +493,7 @@ fn reading(ui: &mut Ui, open: &Reading, pics: &mut Pictures, out: &mut Vec<Comma
                 ScrollArea::vertical().id_salt(open.page).max_height(height).show(ui, |ui| ui.add(egui::Image::new(&texture).max_width(ui.available_width())));
             }
             (_, Some(why)) => { ui.colored_label(palette(ui.ctx()).alert, i18n::said(why)); }
-            _ => { ui.vertical_centered(|ui| ui.spinner()); }
+            _ => { ui.vertical_centered(spinner); }
         }
     });
     if close || shown.should_close() { out.push(Command::CloseReading); }

@@ -197,6 +197,12 @@ impl Shared {
         (self.repaint)();
     }
 
+    /// As [`Self::update`], but only draws again if something is different afterwards, which the closure tells.
+    fn change(&self, f: impl FnOnce(&mut State) -> bool) {
+        let changed = f(&mut self.state.lock().unwrap());
+        if changed { (self.repaint)(); }
+    }
+
     fn then(&self, command: Command) { if let Some(tx) = self.commands.upgrade() { let _ = tx.send(command); } }
 }
 
@@ -237,7 +243,7 @@ impl Backend {
         let worker = shared.clone();
         std::thread::Builder::new().name("backend".into()).spawn(move || {
             // Decrypting and reading the store keep a thread busy; with too few of them a click waits for the sync.
-            let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(3, 8));
+            let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(3, 4));
             let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(threads).enable_all().build().expect("async runtime");
             runtime.block_on(run(worker, rx));
         }).expect("backend thread");
@@ -357,10 +363,13 @@ async fn outside(shared: Shared) {
     let _door = desktop::listen(asked.clone()).await;
     let badge = desktop::Badge::new().await;
     let (mut tray, mut last, mut gone) = (None::<desktop::Tray>, None, 0);
-    let mut tick = tokio::time::interval(Duration::from_millis(1000));
+    let (mut tick, mut turn) = (tokio::time::interval(Duration::from_millis(1000)), 0u32);
     let mut looked = None::<std::time::Instant>;
     loop {
         tick.tick().await;
+        turn = turn.wrapping_add(1);
+        // Signing in and the first sync leave a lot of free memory behind; later on it is little.
+        if turn == 30 || turn % 300 == 0 { tokio::task::spawn_blocking(crate::desktop::give_back); }
         if shared.state.lock().unwrap().settings.updates && looked.is_none_or(|l| l.elapsed().as_secs() > 86_400) {
             looked = Some(std::time::Instant::now());
             let status = shared.clone();
@@ -378,7 +387,7 @@ async fn outside(shared: Shared) {
             _ => {}
         }
         // A panel that only restarts is back within seconds.
-        gone = if badge.tray_host().await { 0 } else { gone + 1 };
+        if turn % 5 == 1 { gone = if badge.tray_host().await { 0 } else { gone + 5 }; }
         if let Some(t) = &tray { t.visible(gone < 10); }
         if last != Some(now) {
             last = Some(now);
@@ -564,7 +573,12 @@ impl Session {
                     sync_service::State::Idle => Connection::Connecting,
                     _ => Connection::Offline,
                 };
-                status.update(|s| s.connection = connection);
+                status.change(|s| {
+                    let back = connection == Connection::Online && s.connection != connection;
+                    // What failed without a connection may work now.
+                    if back { s.pictures.retain(|_, p| !matches!(p, Picture::Failed(_))); }
+                    std::mem::replace(&mut s.connection, connection) != connection
+                });
                 if matches!(state, sync_service::State::Running | sync_service::State::Idle) { continue; }
                 // The sync service starts again as soon as the server can be reached at
                 // all, so a sync that keeps failing would be repeated without a pause.
@@ -585,7 +599,7 @@ impl Session {
             let used = || status.state.lock().unwrap().focused;
             loop {
                 let mut quiet = 0;
-                while quiet < pause { tokio::time::sleep(Duration::from_secs(1)).await; quiet = if used() { 0 } else { quiet + 1 }; }
+                while quiet < pause { let step = pause.min(5); tokio::time::sleep(Duration::from_secs(step)).await; quiet = if used() { 0 } else { quiet + step }; }
                 let Some(cache) = reader.event_cache() else { continue };
                 tokio::select! {
                     () = cache.run_search_backfill(matrix_sdk::event_cache::SearchBackfillStrategy::Foreground) => tokio::time::sleep(Duration::from_secs(6 * 60 * 60)).await,
@@ -630,7 +644,9 @@ impl Session {
         // are so many rooms that it takes long.
         let (owner, status) = (client.clone(), shared.clone());
         tasks.push(Task(tokio::spawn(async move {
+            use tokio::sync::broadcast::error::{RecvError, TryRecvError};
             let mut updates = owner.room_info_notable_update_receiver();
+            let (mut slow, mut language, mut fresh) = (Slow::new(), String::new(), std::time::Instant::now());
             let mut watched = std::collections::HashSet::new();
             let turns = Arc::new(tokio::sync::Semaphore::new(4));
             loop {
@@ -648,12 +664,29 @@ impl Session {
                     }
                 }
                 let begun = std::time::Instant::now();
-                let (rooms, children) = room_rows(&owner).await;
+                // Some of it is kept as text in the user's language.
+                let wanted = status.state.lock().unwrap().settings.language.clone();
+                // And a person can get another picture without any news about the room.
+                if wanted != language || fresh.elapsed() > Duration::from_secs(60) { language = wanted; fresh = std::time::Instant::now(); slow.clear(); }
+                let (rooms, children) = room_rows(&owner, &mut slow).await;
                 let pause = (begun.elapsed() * 4).clamp(Duration::from_millis(200), Duration::from_secs(2));
-                status.update(|s| { s.rooms = rooms; s.space_children = children; });
-                if let Err(tokio::sync::broadcast::error::RecvError::Closed) = updates.recv().await { break; }
+                status.change(|s| {
+                    if s.rooms == rooms && s.space_children == children { return false; }
+                    (s.rooms, s.space_children) = (rooms, children);
+                    true
+                });
+                match updates.recv().await {
+                    Ok(update) => { slow.remove(&update.room_id); }
+                    // Too many to know which ones.
+                    Err(RecvError::Lagged(_)) => slow.clear(),
+                    Err(RecvError::Closed) => break,
+                }
                 tokio::time::sleep(pause).await;
-                updates = updates.resubscribe();
+                loop { match updates.try_recv() {
+                    Ok(update) => { slow.remove(&update.room_id); }
+                    Err(TryRecvError::Lagged(_)) => slow.clear(),
+                    Err(_) => break,
+                } }
             }
         })));
 
@@ -709,15 +742,17 @@ impl Session {
         self.sync.room_list_service().set_room_subscriptions(&[room.room_id()]).await;
         let at = focus.map(EventId::parse).transpose()?;
         let mut open = follow(shared, &room, at.map_or(Place::Room, Place::At)).await?;
-        let (status, target) = (shared.clone(), room.clone());
+        let (status, target, shown) = (shared.clone(), room.clone(), open.timeline.clone());
         let mut updates = target.subscribe_to_updates();
         open._tasks.push(Task(tokio::spawn(async move {
+            // The server only sends the people it thinks are needed. Without the others, older messages have no names and faces.
+            shown.fetch_members().await;
             loop {
                 match target.members(RoomMemberships::ACTIVE).await {
                     Ok(list) => {
                         let mut members: Vec<_> = list.iter().map(rooms::row).collect();
                         members.sort_by_cached_key(|m| (m.invited, std::cmp::Reverse(m.power), m.name.to_lowercase()));
-                        status.update(|s| s.members = members);
+                        status.change(|s| { let new = s.members != members; s.members = members; new });
                     }
                     Err(e) => tracing::warn!("could not load members: {e}"),
                 }
@@ -745,7 +780,7 @@ impl Session {
                     let member = room.get_member_no_sync(&user).await.ok().flatten();
                     names.push(member.map_or_else(|| user.to_string(), |m| m.name().to_owned()));
                 }
-                status.update(|s| s.timeline.typing = names);
+                status.change(|s| { let new = s.timeline.typing != names; s.timeline.typing = names; new });
             }
         })));
         self.room = Some(open);
@@ -1120,7 +1155,7 @@ async fn presence(room: Room, shared: Shared) {
             let word = match found.presence { PresenceState::Online => "online", PresenceState::Unavailable => "away", _ => "offline" };
             #[allow(deprecated)]
             let said = found.status_msg.filter(|m| !m.trim().is_empty()).map_or_else(|| word.to_owned(), |m| format!("{word}: {}", m.trim()));
-            shared.update(|s| if s.timeline.room == place { s.presence.insert(user.to_string(), said); });
+            shared.change(|s| s.timeline.room == place && s.presence.insert(user.to_string(), said.clone()).as_ref() != Some(&said));
         }
         tokio::time::sleep(Duration::from_secs(60)).await;
     }
@@ -1372,7 +1407,27 @@ async fn find_preview(room: &Room) -> Result<()> {
     Ok(())
 }
 
-async fn room_rows(client: &Client) -> (Vec<RoomRow>, BTreeMap<String, Vec<String>>) {
+/// What has to be looked up in the store for a room. Kept until something about the room changes.
+struct Looked { preview: String, other: Option<String>, inviter: Option<String> }
+type Slow = std::collections::HashMap<OwnedRoomId, Looked>;
+
+async fn look(room: &Room, membership: Membership) -> Looked {
+    let inviter = if membership == Membership::Invited { room.invite_details().await.ok().and_then(|i| i.inviter) } else { None };
+    Looked { preview: preview(&room.latest_event().await, room.own_user_id()), other: other(room, inviter.as_ref()).await, inviter: inviter.map(|m| m.user_id().to_string()) }
+}
+
+/// The picture of the other one in a conversation of two. The room itself rarely has one.
+async fn other(room: &Room, inviter: Option<&matrix_sdk::room::RoomMember>) -> Option<String> {
+    if room.avatar_url().is_some() || !room.is_dm() { return None; }
+    if let Some(member) = inviter { return member.avatar_url().map(ToString::to_string); }
+    let targets = room.direct_targets();
+    let user = targets.iter().find_map(|t| t.as_user_id())?;
+    if let Ok(Some(member)) = room.get_member_no_sync(user).await && let Some(url) = member.avatar_url() { return Some(url.to_string()); }
+    // Not everybody is known here before the room was opened, but the server names the most important ones.
+    room.heroes().await.into_iter().find(|h| h.user_id == user).and_then(|h| h.avatar_url).map(|u| u.to_string())
+}
+
+async fn room_rows(client: &Client, slow: &mut Slow) -> (Vec<RoomRow>, BTreeMap<String, Vec<String>>) {
     let (mut rows, mut children) = (Vec::new(), BTreeMap::new());
     for room in client.rooms() {
         let membership = match room.state() {
@@ -1383,14 +1438,16 @@ async fn room_rows(client: &Client) -> (Vec<RoomRow>, BTreeMap<String, Vec<Strin
         };
         if room.is_tombstoned() && room.successor_room().is_some_and(|n| client.get_room(&n.room_id).is_some()) { continue; }
         if room.is_space() { children.insert(room.room_id().to_string(), space_children(&room).await); }
-        let latest = room.latest_event().await;
+        if !slow.contains_key(room.room_id()) { slow.insert(room.room_id().to_owned(), look(&room, membership).await); }
+        let Some(looked) = slow.get(room.room_id()) else { continue };
         let recency: u64 = room.recency_stamp().map_or(0, Into::into);
         rows.push((recency, RoomRow {
             id: room.room_id().to_string(),
             name: match room.cached_display_name() { Some(n) => n.to_string(), None => room.display_name().await.map_or_else(|_| room.room_id().to_string(), |n| n.to_string()) },
             topic: room.topic().unwrap_or_default(),
             avatar: room.avatar_url().map(|u| u.to_string()),
-            preview: preview(&latest, room.own_user_id()),
+            other: looked.other.clone(),
+            preview: looked.preview.clone(),
             time_ms: room.latest_event_timestamp().map_or(0, |t| t.0.into()),
             unread: room.num_unread_messages(),
             mentions: room.num_unread_mentions(),
@@ -1407,7 +1464,7 @@ async fn room_rows(client: &Client) -> (Vec<RoomRow>, BTreeMap<String, Vec<Strin
             direct: room.is_dm(),
             encrypted: room.encryption_state().is_encrypted(),
             is_space: room.is_space(),
-            inviter: if membership == Membership::Invited { room.invite_details().await.ok().and_then(|i| i.inviter).map(|m| m.user_id().to_string()) } else { None },
+            inviter: looked.inviter.clone(),
             video: room.room_type().is_some_and(|k| VIDEO_ROOMS.contains(&k.as_str())),
             public: room.is_public().unwrap_or(false),
             members: room.joined_members_count(),

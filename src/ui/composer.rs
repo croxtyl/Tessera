@@ -190,7 +190,8 @@ impl Interface {
         let dictionary = if state.settings.spelling { self.dictionary(&state.settings.dictionary) } else { None };
         let Self { main, thread: side, dialog, spelling, .. } = self;
         let c = if thread { side } else { main };
-        let focused = ui.memory(|m| m.has_focus(id));
+        // Keys that are meant for a dialog must not send what stands here.
+        let focused = matches!(dialog, Dialog::None) && ui.memory(|m| m.has_focus(id));
         let found = piece(&c.text, c.cursor).filter(|_| focused && c.dismissed.as_ref() != Some(&c.text)).map(|(start, word)| (start, offers(state, word))).filter(|f| !f.1.is_empty());
         let mut page = None;
         Panel::bottom(egui::Id::unique(("composer", thread))).show_separator_line(true).frame(Frame::new().inner_margin(Margin { left: 16, right: 12, top: 8, bottom: 8 })).show(ui, |ui| {
@@ -304,7 +305,7 @@ impl Interface {
                 });
                 if face.clicked() { out.push(Command::LoadStickers); }
                 // Whoever took over a verified person's account mustn't get to read this.
-                let blocked = state.changed.iter().any(|c| c.verified) && state.rooms.iter().any(|r| r.id == state.timeline.room && r.encrypted);
+                let blocked = state.blocked();
                 let ready = !c.text.trim().is_empty() && !blocked;
                 if icon_button(ui, Icon::Attach, t("File"), 36.0).clicked() {
                     Interface::pick_files(ui.ctx(), &state.timeline.room, thread);

@@ -27,6 +27,8 @@ pub struct RoomRow {
     pub name: String,
     pub topic: String,
     pub avatar: Option<String>,
+    /// The picture of the other person, for a conversation of two that has none of its own.
+    pub other: Option<String>,
     pub preview: String,
     pub time_ms: u64,
     pub unread: u64,
@@ -164,7 +166,10 @@ pub enum Link { Working, Show(Code), /** The other device shows two digits, whic
 pub struct Verify { pub who: String, pub stage: Stage }
 
 #[derive(Clone, Debug)]
-pub enum Picture { Loading, Ready(std::sync::Arc<Frame>), Failed }
+pub enum Picture { Loading, Ready(std::sync::Arc<Frame>), /** And when that was, as it may work later. */ Failed(u64) }
+
+/// A picture that couldn't be loaded is asked for again after this many milliseconds.
+pub const RETRY_MS: u64 = 5 * 60_000;
 
 /// One of the account's sessions.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -366,8 +371,11 @@ pub struct State {
 }
 
 impl State {
+    /// Nothing is sent to an encrypted room while somebody that was verified has a new identity.
+    pub fn blocked(&self) -> bool { self.changed.iter().any(|c| c.verified) && self.rooms.iter().any(|r| r.id == self.timeline.room && r.encrypted) }
+
     /// Strangers choose the pictures of rooms they invite people to.
-    pub fn face<'a>(&self, room: &'a RoomRow) -> Option<&'a str> { room.avatar.as_deref().filter(|_| room.membership != Membership::Invited || self.common.invite_pictures) }
+    pub fn face<'a>(&self, room: &'a RoomRow) -> Option<&'a str> { room.avatar.as_deref().or(room.other.as_deref()).filter(|_| room.membership != Membership::Invited || self.common.invite_pictures) }
 
     /// Whether pictures in the open room are fetched without asking.
     pub fn eager(&self) -> bool {

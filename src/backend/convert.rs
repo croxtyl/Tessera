@@ -3,7 +3,7 @@ use crate::i18n::{t, tf};
 use crate::model::*;
 use matrix_sdk::ruma::{UserId, events::room::{MediaSource, message::{FormattedBody, MessageFormat, MessageType}}};
 use matrix_sdk_ui::timeline::{
-    EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, TimelineDetails, TimelineEventShieldState,
+    EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, TimelineDetails, TimelineEventShieldState, TimelineEventShieldStateCode as Code,
     TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem,
 };
 
@@ -72,6 +72,7 @@ fn message(key: String, e: &EventTimelineItem, me: &UserId) -> Message {
         },
         warning: match e.get_shield(false) {
             TimelineEventShieldState::None => None,
+            TimelineEventShieldState::Red { code: Code::SentInClear } | TimelineEventShieldState::Grey { code: Code::SentInClear } => Some("This message wasn't encrypted".into()),
             TimelineEventShieldState::Red { .. } => Some("The sender of this message could not be confirmed".into()),
             TimelineEventShieldState::Grey { .. } => Some("This message came from a device that isn't verified".into()),
         },

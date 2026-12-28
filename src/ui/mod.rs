@@ -58,8 +58,9 @@ impl Pictures<'_> {
         let key = picture_key(source, size);
         match self.state.pictures.get(&*key) {
             Some(Picture::Ready(frame)) => { frame.touch(self.now); Some(self.upload(ctx, &key, frame)) }
-            Some(_) => None,
-            None => { if !self.quiet && !source.is_empty() && !self.wanted.iter().any(|w| w.0 == source && picture_key(&w.0, w.1) == key) { self.wanted.push((source.into(), size)); } None }
+            Some(Picture::Loading) => None,
+            Some(Picture::Failed(at)) if self.now.saturating_sub(*at) < RETRY_MS => None,
+            _ => { if !self.quiet && !source.is_empty() && !self.wanted.iter().any(|w| w.0 == source && picture_key(&w.0, w.1) == key) { self.wanted.push((source.into(), size)); } None }
         }
     }
 
@@ -89,7 +90,7 @@ impl Interface {
         let mut out = Vec::new();
         self.apply(ui.ctx(), &state.settings);
         match state.screen {
-            Screen::Starting => { CentralPanel::default().show(ui, |ui| ui.centered_and_justified(|ui| ui.spinner())); }
+            Screen::Starting => { CentralPanel::default().show(ui, |ui| ui.centered_and_justified(spinner)); }
             Screen::SignedOut => {
                 // Nothing of the last account stays behind.
                 self.later = false;
@@ -242,7 +243,7 @@ impl Interface {
         for choice in picker::chosen() { match choice {
             picker::Choice::Do(command) => out.push(command),
             // Not into another conversation that was opened in the meantime.
-            picker::Choice::Upload { room, paths, thread } => if room == state.timeline.room { self.dialog = Dialog::Upload { paths, caption: String::new(), thread }; },
+            picker::Choice::Upload { room, paths, thread } => if room == state.timeline.room { self.dialog = Dialog::upload(paths, thread); },
         } }
         self.stage.now.clear();
         self.shortcuts(ui, state, out);
@@ -295,7 +296,7 @@ impl Interface {
             Some(Err(e)) => { tracing::warn!("couldn't paste a picture: {e:#}"); dropped }
             None => dropped,
         };
-        if !paths.is_empty() { self.dialog = Dialog::Upload { paths, caption: String::new(), thread }; }
+        if !paths.is_empty() { self.dialog = Dialog::upload(paths, thread); }
     }
 
     pub(super) fn pick_files(ctx: &egui::Context, room: &str, thread: bool) {
@@ -321,7 +322,7 @@ impl Interface {
                     ui.colored_label(p.good, i18n::said(notice));
                     if ui.small_button(t("Dismiss")).clicked() { out.push(Command::ClearNotice); }
                 } else if state.connection == Connection::Offline { ui.label(t("You're offline. Messages will be sent when the connection returns.")); }
-                else { ui.spinner(); ui.label(t("Connecting…")); }
+                else { spinner(ui); ui.label(t("Connecting…")); }
             }));
         }
         if let Some((version, page)) = &state.update {
@@ -507,6 +508,7 @@ impl Interface {
                 let mut settings = state.settings.clone();
                 ui.label(RichText::new(t("Sort by")).small().color(p.muted));
                 for (order, label) in [(Order::Activity, t("Activity")), (Order::Unread, t("Unread first")), (Order::Alphabet, t("A to Z"))] { ui.radio_value(&mut settings.order, order, label); }
+                ui.add_enabled(!settings.compact, egui::Checkbox::new(&mut settings.last_messages, t("Show the last message below each conversation")));
                 ui.checkbox(&mut settings.home_all, t("Show all rooms in Home")).on_hover_text(t("Otherwise rooms of your spaces are only listed there."));
                 if settings != state.settings { out.push(Command::Configure(settings)); }
                 ui.separator();
@@ -537,7 +539,9 @@ impl Interface {
         // Enter opens the first match.
         if find.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && let Some(room) = shown.first() { self.search.clear(); self.open(room.id.clone(), out); return; }
         let small = state.settings.compact;
-        let height = if small { 40.0 } else { 52.0 };
+        // One line for each then, with the usual pictures.
+        let brief = small || !state.settings.last_messages;
+        let height = if small { 40.0 } else if brief { 44.0 } else { 52.0 };
         let plain = self.filter != Filter::All || !self.search.trim().is_empty();
         let lines: Vec<Entry> = if plain { shown.into_iter().map(Entry::Room).collect() } else { grouped(state, shown) };
         let tall = |entry: &Entry| if let Entry::Room(_) = entry { height } else { 36.0 };
@@ -583,7 +587,7 @@ impl Interface {
                 else if room.muted { icon::paint(ui.painter(), Rect::from_center_size(egui::pos2(end - 8.0, rect.center().y), vec2(17.0, 17.0)), Icon::BellOff, p.muted); end -= 22.0; }
             }
             let left = face.right() + 12.0;
-            let below = if small { String::new() } else if room.in_call.is_empty() { bidi::line(&room.preview).into_owned() } else { tf("In call: {}", &[&room.in_call.len().to_string()]) };
+            let below = if brief { String::new() } else if room.in_call.is_empty() { bidi::line(&room.preview).into_owned() } else { tf("In call: {}", &[&room.in_call.len().to_string()]) };
             let font = FontId::new(15.0, if unread { theme::bold_family() } else { egui::FontFamily::Proportional });
             let middle = rect.center().y;
             line(ui, egui::pos2(left, if below.is_empty() { middle } else { middle - 9.0 }), end - left - 4.0, &bidi::line(&room.name), font, p.text);
@@ -719,6 +723,20 @@ fn spot(ui: &mut Ui, label: &str, open: bool, draw: impl FnOnce(&mut Ui, Rect)) 
     else if response.hovered() || response.has_focus() { ui.painter().rect_filled(rect, 12, p.raised); }
     draw(ui, rect.shrink(if open { 5.0 } else { 4.0 }));
     response.on_hover_text(label)
+}
+
+/// Turns while something is awaited. Unlike egui's own it doesn't ask for as many pictures as the screen can show.
+fn spinner(ui: &mut Ui) -> egui::Response {
+    let side = ui.style().spacing.interact_size.y;
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::new(egui::Role::ProgressIndicator));
+    if ui.is_rect_visible(rect) {
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+        let from = ui.input(|i| i.time) as f32 * 5.0 % std::f32::consts::TAU;
+        let points = (0..=20).map(|i| rect.center() + egui::Vec2::angled(from + i as f32 * 0.21) * (side / 2.0 - 4.0)).collect();
+        ui.painter().add(egui::Shape::line(points, Stroke::new(2.5, palette(ui.ctx()).muted)));
+    }
+    response
 }
 
 /// A round button that only shows an icon. Screen readers get its label, and so does who rests the pointer on it.
@@ -915,7 +933,7 @@ fn verification(ui: &mut Ui, state: &State, out: &mut Vec<Command>) -> bool {
                 ui.label(tf("{} wants to verify with you.", &[&v.who]));
                 if primary(ui, t("Start"), 120.0) { out.push(Command::AcceptVerification); }
             }
-            Stage::Waiting => { ui.horizontal(|ui| { ui.spinner(); ui.label(tf("Waiting for {}…", &[&v.who])); }); }
+            Stage::Waiting => { ui.horizontal(|ui| { spinner(ui); ui.label(tf("Waiting for {}…", &[&v.who])); }); }
             Stage::Show(code) => {
                 ui.label(t("Scan this with the other device, if it has a camera."));
                 ui.vertical_centered(|ui| scan(ui, code));
@@ -966,7 +984,7 @@ fn linking(ui: &mut Ui, link: &Link, here: bool, digits: &mut String, out: &mut 
         ui.set_width(400.0);
         ui.heading(if here { t("Sign in with a code") } else { t("Sign in on another device") });
         match link {
-            Link::Working => { ui.horizontal(|ui| { ui.spinner(); ui.label(t("One moment…")); }); }
+            Link::Working => { ui.horizontal(|ui| { spinner(ui); ui.label(t("One moment…")); }); }
             Link::Show(code) => {
                 ui.label(if here { t("On your phone, open the app's settings, choose to link a new device and scan this.") } else { t("On the new device, choose to sign in with a code and scan this.") });
                 ui.vertical_centered(|ui| scan(ui, code));
@@ -981,7 +999,7 @@ fn linking(ui: &mut Ui, link: &Link, here: bool, digits: &mut String, out: &mut 
                 if let Some(number) = number.filter(|_| go || enter) { digits.clear(); out.push(Command::LinkDigits(number)); }
             }
             Link::Browser(letters) => {
-                ui.horizontal(|ui| { ui.spinner(); ui.label(if here { t("Allow the sign-in on the other device.") } else { t("Allow the sign-in on the page that just opened.") }); });
+                ui.horizontal(|ui| { spinner(ui); ui.label(if here { t("Allow the sign-in on the other device.") } else { t("Allow the sign-in on the page that just opened.") }); });
                 if !letters.is_empty() { ui.label(RichText::new(letters).monospace().size(24.0)); }
                 // Servers no longer put the letters into the address, so that nobody approves a stranger by accident.
                 ui.label(RichText::new(if here { t("If a page there asks for a code, type these letters.") } else { t("If the page asks for a code, type the letters that the other device shows.") }).small().color(p.muted));
