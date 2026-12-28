@@ -88,6 +88,8 @@ Each account has a window, keys and settings of its own. Add one under
 - Sign-in and call servers have to use HTTPS, unless your homeserver itself is
   reached without it. The app sends no usage data. Looking for updates, which asks
   GitHub for the newest version, is off until you turn it on.
+- While you use the window, others can see that you are online, as with Element. The
+  settings under "Messages" turn that off.
 - PDF files are drawn by a separate run of the program that is stopped when it
   takes too long. On Linux with `bubblewrap` it sees neither your home folder nor the network.
 - Photos lose the place and camera written into them before they are sent.
@@ -170,6 +172,10 @@ what else they need, and `signing_in_again` needs `TESSERA_TEST_SHORT_HS`, a
 homeserver whose `session_lifetime` is about 15 seconds. The tests set process-wide state, so run one at a time:
 
     TESSERA_TEST_HS=http://127.0.0.1:8008 cargo test --test live -- --ignored --exact encrypted_call
+
+Also run the calls with a LiveKit address that starts with `wss://`, as every real server
+has one; `SSL_CERT_FILE` names the certificate of your own authority. Plain `ws://` doesn't
+touch the encryption of the connection, and so once hid that no call could connect.
 
 `tests/element.rs` runs Tessera against the real Element desktop app, which it
 starts out of sight with a throwaway profile: messages, verification and keys,

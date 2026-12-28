@@ -9,6 +9,14 @@ pub(super) struct Desk<'a, 'b> {
     pub link: &'a mut Option<String>, pub thread: bool,
 }
 
+/// The message whose buttons are shown.
+#[derive(Clone, Copy)]
+struct Held { row: egui::Id, bar: Rect, /** A menu of it is open. */ open: bool, /** All buttons, not only the usual ones. */ all: bool, frame: u64 }
+
+/// What the buttons on a message do.
+#[derive(Clone, Copy, PartialEq)]
+enum Quick { React, Reply, Thread, Edit, Forward, Text, Link, Pin, Delete, More }
+
 /// How tall rows were when they were last drawn. What is out of sight only has to keep its place.
 #[derive(Default)]
 struct Heights { looks: (u32, bool, u32, Style, bool), turn: u32, of: std::collections::HashMap<String, (f32, u32)> }
@@ -56,7 +64,7 @@ pub(super) fn timeline(ui: &mut Ui, view: &Timeline, desk: &mut Desk) -> bool {
                     Row::Unread => { fresh(ui); previous = None; }
                     Row::Message(m) => {
                         if left_out(settings, m) || expired(view, m) { continue; }
-                        let follows = previous.is_some_and(|q| q.sender == m.sender && m.time_ms.saturating_sub(q.time_ms) < 300_000 && !matches!(q.body, Body::Status(_)) && m.reply.is_none());
+                        let follows = previous.is_some_and(|q| q.sender == m.sender && m.time_ms.saturating_sub(q.time_ms) < 300_000 && !matches!(q.body, Body::Status(_) | Body::Call { .. }) && m.reply.is_none());
                         previous = Some(m);
                         let jump = target.is_some() && m.event_id == target && !ui.data(|d| d.get_temp::<bool>(jumped).unwrap_or(false));
                         let top = ui.cursor().top();
@@ -193,6 +201,7 @@ pub(super) fn message(ui: &mut Ui, m: &Message, follows: bool, last: bool, desk:
             ui.add(egui::Label::new(RichText::new(text).small().color(p.muted)).truncate()).on_hover_text(clock(m.time_ms));
         }) }).response;
     }
+    if let Body::Call { video } = m.body { return call(ui, m, video, gutter, desk); }
     let shown = egui::Id::unique(("shown-anyway", &m.key));
     if unwanted(ui, desk.pics.state, &m.sender) && !ui.data(|d| d.get_temp::<bool>(shown).unwrap_or(false)) {
         return ui.horizontal(|ui| {
@@ -229,8 +238,11 @@ pub(super) fn message(ui: &mut Ui, m: &Message, follows: bool, last: bool, desk:
                 ui.spacing_mut().interact_size.y = 20.0;
                 if !follows && !irc && !own { ui.horizontal(|ui| {
                     let color = theme::tile(&m.sender, ui.visuals().dark_mode).1;
-                    let name = ui.add(egui::Label::new(RichText::new(bidi::line(&m.sender_name)).family(theme::bold_family()).color(color)).truncate().sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let good = desk.pics.state.trusted.contains(&m.sender);
+                    let label = egui::Label::new(RichText::new(bidi::line(&m.sender_name)).family(theme::bold_family()).color(color)).truncate().sense(Sense::click());
+                    let name = ui.scope(|ui| { ui.set_max_width((ui.available_width() - if good { 22.0 } else { 0.0 }).max(20.0)); ui.add(label) }).inner.on_hover_cursor(egui::CursorIcon::PointingHand);
                     if name.on_hover_text(format!("{}\n{} {}", m.sender, day(m.time_ms), clock(m.time_ms))).clicked() { *desk.dialog = Dialog::Person(m.sender.clone()); }
+                    if good { trusted(ui, 14.0); }
                 }); }
                 top = ui.cursor().top();
                 ui.add_space(1.0);
@@ -291,8 +303,12 @@ pub(super) fn message(ui: &mut Ui, m: &Message, follows: bool, last: bool, desk:
             name.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, &m.sender_name));
             let mut job = egui::text::LayoutJob::simple_singleline(bidi::line(&m.sender_name).into_owned(), FontId::new(14.0, theme::bold_family()), color);
             job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width());
+            let good = desk.pics.state.trusted.contains(&m.sender);
+            if good { job.wrap.max_width -= 18.0; }
             let galley = ui.painter().layout_job(job);
-            ui.painter().galley(egui::pos2(rect.right() - galley.size().x, rect.top() + 1.0), galley, color);
+            let start = rect.right() - galley.size().x;
+            ui.painter().galley(egui::pos2(start, rect.top() + 1.0), galley, color);
+            if good { icon::badge(ui.painter(), Rect::from_center_size(egui::pos2(start - 10.0, rect.center().y), vec2(14.0, 14.0)), p.good, p.page); }
             if name.clicked() { *desk.dialog = Dialog::Person(m.sender.clone()); }
         } else if !follows && !own {
             let (side, x) = if thread { (28.0, 8.0) } else { (30.0, 16.0) };
@@ -303,9 +319,11 @@ pub(super) fn message(ui: &mut Ui, m: &Message, follows: bool, last: bool, desk:
             if face.clicked() { *desk.dialog = Dialog::Person(m.sender.clone()); }
         }
     })).response;
-    // The menu of this message may be open while the pointer is elsewhere.
-    let busy = egui::Id::unique("message-in-use");
-    let hovered = ui.rect_contains_pointer(response.rect) && !ui.input(|i| i.pointer.any_down()) || ui.data(|d| d.get_temp::<String>(busy).is_some_and(|k| k == m.key));
+    // The buttons of a message reach over the one before it, and stay while they are pressed or their menu is open.
+    let (held, frame) = (egui::Id::unique("message-buttons"), ui.ctx().cumulative_frame_nr());
+    let before = ui.data(|d| d.get_temp::<Held>(held)).filter(|h| h.frame + 1 >= frame);
+    let kept = before.filter(|h| h.open || ui.rect_contains_pointer(h.bar));
+    let hovered = match kept { Some(h) => h.row == response.id, None => ui.rect_contains_pointer(response.rect) && !ui.input(|i| i.pointer.any_down()) };
     let area = Rect::from_min_max(egui::pos2(response.rect.left() + 4.0, top), response.rect.max);
     let fill = if target { p.raised } else if m.highlighted && !bubble { p.tint } else if hovered { p.hover } else { Color32::TRANSPARENT };
     if fill != Color32::TRANSPARENT { ui.painter().set(back, egui::Shape::rect_filled(area, 8, fill)); }
@@ -330,35 +348,134 @@ pub(super) fn message(ui: &mut Ui, m: &Message, follows: bool, last: bool, desk:
     let Some(id) = m.event_id.clone() else { return response };
     // Quick actions while the pointer is over the message.
     if hovered {
-        let count = if thread { 3.0 } else { 4.0 } + if m.editable { 1.0 } else { 0.0 };
-        let bar = Rect::from_min_size(egui::pos2(response.rect.right() - 34.0 * count - 14.0, (top - 26.0).max(ui.clip_rect().top() + 2.0)), vec2(34.0 * count, 34.0));
+        let state = desk.pics.state;
+        // A menu stays below its button while it is open.
+        let all = kept.filter(|h| h.open).map_or_else(|| ui.input(|i| i.modifiers.shift), |h| h.all);
+        let text = if let Body::Text { plain, .. } = &m.body { plain.as_str() } else { "" };
+        let gone = matches!(m.body, Body::Redacted);
+        let pinned = state.rooms.iter().any(|r| r.id == state.timeline.room && r.pinned.contains(&id));
+        let may_delete = !gone && (m.mine || state.members.iter().any(|x| x.user_id == state.me.user_id && x.power >= 50));
+        let mut quick = vec![Quick::React, Quick::Reply];
+        if !thread { quick.push(Quick::Thread); }
+        if m.editable && !text.is_empty() { quick.push(Quick::Edit); }
+        if all {
+            if !gone && m.body != Body::Undecryptable { quick.push(Quick::Forward); }
+            if !text.is_empty() { quick.push(Quick::Text); }
+            quick.extend([Quick::Link, Quick::Pin]);
+            if may_delete { quick.push(Quick::Delete); }
+        }
+        quick.push(Quick::More);
+        // Where there is little room, those go first that are there without Shift as well.
+        while quick.len() > 4 && 34.0 * quick.len() as f32 + 20.0 > response.rect.width() { quick.remove(0); }
+        let wide = 34.0 * quick.len() as f32;
+        let bar = Rect::from_min_size(egui::pos2(response.rect.right() - wide - 14.0, (top - 26.0).max(ui.clip_rect().top() + 2.0)), vec2(wide, 34.0));
         ui.painter().rect(bar, 8, p.page, Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink(3.0)).layout(Layout::left_to_right(Align::Center)), |ui| {
+        let mut open = false;
+        ui.scope_builder(egui::UiBuilder::new().id_salt("buttons").max_rect(bar.shrink(3.0)).layout(Layout::left_to_right(Align::Center)), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
-            let face = icon_button(ui, Icon::React, t("React"), 28.0);
-            if face.clicked() { desk.out.push(Command::LoadStickers); }
-            egui::Popup::menu(&face).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                let state = desk.pics.state;
-                match emoji::picker(ui, &state.recent_emoji, desk.pics) {
-                    Some(emoji::Pick::Plain(emoji)) => { desk.out.push(Command::React { event_id: id.clone(), key: emoji.clone(), thread }); desk.out.push(Command::UsedEmoji(emoji)); ui.close(); }
-                    Some(emoji::Pick::Own(own)) => { desk.out.push(Command::React { event_id: id.clone(), key: own.source, thread }); ui.close(); }
-                    None => {}
+            for what in quick {
+                let (icon, label) = match what {
+                    Quick::React => (Icon::React, t("React")), Quick::Reply => (Icon::Reply, t("Reply")), Quick::Thread => (Icon::Threads, t("Reply in thread")), Quick::Edit => (Icon::Edit, t("Edit")),
+                    Quick::Forward => (Icon::Forward, t("Forward")), Quick::Text => (Icon::Copy, t("Copy text")), Quick::Link => (Icon::Link, t("Copy link")), Quick::Pin => (Icon::Pin, if pinned { t("Unpin") } else { t("Pin") }),
+                    Quick::Delete => (Icon::Trash, t("Delete at once")), Quick::More => (Icon::More, t("More")),
+                };
+                let (usual, touched) = if what == Quick::Delete { (p.alert, p.alert) } else { (p.muted, p.text) };
+                // Named, so that others coming and going don't make it a different button.
+                let button = ui.push_id(label, |ui| icon_colored(ui, icon, label, 28.0, false, usual, touched)).inner;
+                let clicked = button.clicked();
+                match what {
+                    Quick::React => {
+                        if clicked { desk.out.push(Command::LoadStickers); }
+                        egui::Popup::menu(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| match emoji::picker(ui, &state.recent_emoji, desk.pics) {
+                            Some(emoji::Pick::Plain(emoji)) => { desk.out.push(Command::React { event_id: id.clone(), key: emoji.clone(), thread }); desk.out.push(Command::UsedEmoji(emoji)); ui.close(); }
+                            Some(emoji::Pick::Own(own)) => { desk.out.push(Command::React { event_id: id.clone(), key: own.source, thread }); ui.close(); }
+                            None => {}
+                        });
+                    }
+                    Quick::More => { egui::Popup::menu(&button).show(|ui| menu(ui, m, &id, desk)); }
+                    _ if !clicked => {}
+                    Quick::Reply => answer(m, &id, desk),
+                    Quick::Thread => desk.out.push(Command::OpenThread(id.clone())),
+                    Quick::Edit => desk.composer.edit(id.clone(), text.to_owned()),
+                    Quick::Forward => *desk.dialog = Dialog::Forward { event_id: id.clone(), search: String::new(), sent: Vec::new() },
+                    Quick::Text => ui.ctx().copy_text(text.to_owned()),
+                    Quick::Link => ui.ctx().copy_text(format!("https://matrix.to/#/{}/{id}", state.timeline.room)),
+                    Quick::Pin => desk.out.push(Command::Pin { event_id: id.clone(), pinned: !pinned }),
+                    Quick::Delete => desk.out.push(Command::Delete { event_id: id.clone(), thread }),
                 }
-            });
-            if icon_button(ui, Icon::Reply, t("Reply"), 28.0).clicked() { answer(m, &id, desk); }
-            if !thread && icon_button(ui, Icon::Threads, t("Reply in thread"), 28.0).clicked() { desk.out.push(Command::OpenThread(id.clone())); }
-            if m.editable && icon_button(ui, Icon::Edit, t("Edit"), 28.0).clicked() && let Body::Text { plain, .. } = &m.body { desk.composer.edit(id.clone(), plain.clone()); }
-            let more = icon_button(ui, Icon::More, t("More"), 28.0);
-            egui::Popup::menu(&more).show(|ui| menu(ui, m, &id, desk));
-            let open = [&face, &more].into_iter().any(|r| egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(r)));
-            ui.data_mut(|d| if open { d.insert_temp(busy, m.key.clone()); } else if d.get_temp::<String>(busy).is_some_and(|k| k == m.key) { d.remove::<String>(busy); });
+                if matches!(what, Quick::React | Quick::More) { open |= egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&button)); }
+            }
         });
+        ui.data_mut(|d| d.insert_temp(held, Held { row: response.id, bar, open, all, frame }));
     }
     // Text takes right clicks for itself, so they are looked for here. Links have a menu of their own.
     let now = ui.ctx().cumulative_frame_nr();
     let asked = response.contains_pointer() && ui.input(|i| i.pointer.secondary_clicked()) && ui.data(|d| d.get_temp::<u64>(rich::own_menu())) != Some(now);
     egui::Popup::menu(&response).open_memory(asked.then_some(egui::SetOpenCommand::Bool(true))).at_pointer_fixed().show(|ui| menu(ui, m, &id, desk));
     response
+}
+
+/// The words of a message in one line.
+pub(super) fn gist(body: &Body) -> String {
+    match body {
+        Body::Text { plain, .. } => plain.split_whitespace().collect::<Vec<_>>().join(" "),
+        Body::Media { media, caption } => caption.clone().unwrap_or_else(|| media.name.clone()),
+        Body::Location { text, .. } | Body::Status(text) => text.clone(),
+        Body::Poll(poll) => tf("Poll: {}", &[&poll.question]),
+        Body::Redacted => t("Message deleted").into(),
+        Body::Undecryptable => t("Can't decrypt this message").into(),
+        Body::Call { video } => if *video { t("Video call") } else { t("Voice call") }.into(),
+    }
+}
+
+/// A call in the conversation: how it went and how long it took, or a way into it while it goes on.
+fn call(ui: &mut Ui, m: &Message, video: bool, gutter: f32, desk: &mut Desk) -> egui::Response {
+    let p = palette(ui.ctx());
+    let state = desk.pics.state;
+    let known = m.event_id.as_ref().and_then(|id| state.calls.get(id));
+    let video = video || known.is_some_and(|c| c.video);
+    let kind = if video { t("Video call") } else { t("Voice call") };
+    let (outcome, direct) = known.map_or((&Outcome::Unknown, false), |c| (&c.outcome, c.direct));
+    let room = state.rooms.iter().find(|r| r.id == state.timeline.room);
+    let inside = state.call.as_ref().is_some_and(|c| c.room == state.timeline.room);
+    // Someone may have gone without a word, which only the room itself knows.
+    let running = *outcome == Outcome::Running && if direct { inside } else { inside || room.is_some_and(|r| !r.in_call.is_empty()) };
+    let title = match outcome {
+        Outcome::Declined(by) if *by == state.me.user_id => t("You declined a call").to_owned(),
+        Outcome::Declined(_) => t("Call declined").to_owned(),
+        Outcome::Unanswered if known.is_some_and(|c| c.missed) => if video { t("Missed video call") } else { t("Missed voice call") }.to_owned(),
+        Outcome::Unanswered => format!("{kind} • {}", t("No answer")),
+        Outcome::Over if known.is_some_and(|c| c.length_ms > 0) => format!("{kind} • {}", lasted(known.map_or(0, |c| c.length_ms))),
+        _ => kind.to_owned(),
+    };
+    let bad = matches!(outcome, Outcome::Declined(_)) || known.is_some_and(|c| c.missed);
+    let by = tf("Started by {}", &[&m.sender_name]);
+    let below = if running && !direct && let Some(room) = room && room.in_call.len() > 1 { tf("In call: {}", &[&room.in_call.len().to_string()]) } else { by.clone() };
+    let tall = if running { 44.0 } else { 22.0 };
+    Frame::new().inner_margin(Margin::symmetric(0, 8)).show(ui, |ui| ui.horizontal(|ui| { ui.spacing_mut().item_spacing.x = 0.0; ui.add_space(gutter); Frame::new().stroke(Stroke::new(1.0, if running { p.border } else { p.line })).corner_radius(8).inner_margin(Margin::symmetric(12, if running { 12 } else { 8 })).show(ui, |ui| {
+        ui.allocate_ui_with_layout(vec2((ui.available_width() - 48.0).max(60.0), tall), Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            if running {
+                if !inside && !direct && primary(ui, t("Join"), 0.0) { desk.out.push(Command::StartCall { room: state.timeline.room.clone(), video }); }
+                let gone = now_ms().saturating_sub(known.map_or(m.time_ms, |c| c.since_ms));
+                ui.label(RichText::new(lasted(gone)).size(13.0).color(p.muted));
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(1_000 - gone % 1_000));
+            } else { ui.label(RichText::new(clock(m.time_ms)).size(12.0).color(p.muted)).on_hover_text(day(m.time_ms)); }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let side = if running { 36.0 } else { 20.0 };
+                let (rect, _) = ui.allocate_exact_size(vec2(side, side), Sense::hover());
+                if running { ui.painter().rect_filled(rect, 8, p.raised); }
+                let icon = match (video, bad) { (_, true) => Icon::HangUp, (true, _) => Icon::Video, _ => Icon::Voice };
+                icon::paint(ui.painter(), icon::within(rect, 20.0), icon, if bad { p.alert } else if running { p.text } else { p.muted });
+                if running { ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add(egui::Label::new(RichText::new(title).family(theme::bold_family())).truncate());
+                    ui.add(egui::Label::new(RichText::new(bidi::line(&below)).color(p.muted)).truncate());
+                }); }
+                else { ui.add(egui::Label::new(RichText::new(title).family(theme::bold_family())).truncate()).on_hover_text(by); }
+            });
+        });
+    }) })).response
 }
 
 fn answer(m: &Message, id: &str, desk: &mut Desk) {
@@ -386,7 +503,10 @@ fn menu(ui: &mut Ui, m: &Message, id: &str, desk: &mut Desk) {
     if item(ui, Icon::Pin, if pinned { t("Unpin") } else { t("Pin") }, p.text).clicked() { desk.out.push(Command::Pin { event_id: id.clone(), pinned: !pinned }); ui.close(); }
     if desk.pics.state.settings.developer && item(ui, Icon::File, t("View source"), p.text).clicked() { desk.out.push(Command::Room { room, action: rooms::Action::Source(id.clone()) }); ui.close(); }
     if !m.mine && item(ui, Icon::Flag, t("Report"), p.alert).clicked() { *desk.dialog = Dialog::Report { event_id: Some(id.clone()), reason: String::new() }; ui.close(); }
-    if !matches!(m.body, Body::Redacted) && item(ui, Icon::Trash, t("Delete"), p.alert).clicked() { *desk.dialog = Dialog::Delete { event_id: id, thread }; ui.close(); }
+    if !matches!(m.body, Body::Redacted) && item(ui, Icon::Trash, t("Delete"), p.alert).on_hover_text(t("Hold Shift to delete without being asked")).clicked() {
+        if ui.input(|i| i.modifiers.shift) { desk.out.push(Command::Delete { event_id: id, thread }); } else { *desk.dialog = Dialog::Delete { event_id: id, thread }; }
+        ui.close();
+    }
 }
 
 fn content(ui: &mut Ui, m: &Message, desk: &mut Desk) {
@@ -443,7 +563,7 @@ fn content(ui: &mut Ui, m: &Message, desk: &mut Desk) {
         }
         Body::Redacted => { ui.label(RichText::new(t("Message deleted")).italics().color(p.muted)); }
         Body::Undecryptable => { ui.label(RichText::new(t("Can't decrypt this message yet. Its key hasn't reached this session.")).italics().color(p.muted)); }
-        Body::Status(_) => {}
+        Body::Status(_) | Body::Call { .. } => {}
     }
 }
 

@@ -825,3 +825,138 @@ fn enter_sends_no_files_to_a_changed_identity() {
     h.get_by_label("Send this file?");
     assert!(!sent.borrow().iter().any(|c| matches!(c, Command::Compose { .. })));
 }
+
+/// The pointer as a hand moves it: over there first, and the button stays down for a few pictures.
+fn press(h: &mut Harness, at: egui::Pos2) {
+    h.event(egui::Event::PointerMoved(at));
+    h.run_steps(3);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: h.ctx.input(|i| i.modifiers) });
+        h.run_steps(3);
+    }
+}
+
+/// Moves over a message, so that its buttons show up.
+fn over(h: &mut Harness, words: &str) {
+    let at = h.get_by_label_contains(words).rect().center();
+    h.event(egui::Event::PointerMoved(at));
+    h.run_steps(3);
+}
+
+/// Three messages of one person right below each other, where the buttons of one lie over the one before.
+fn close_together() -> State {
+    let mut state = sample();
+    state.timeline.typing.clear();
+    state.timeline.rows = (0..3).map(|n| { let mut m = message(n, "Ada", text(["Bring the ladder", "And the long rope", "And some tea"][n as usize])); m.time_ms = T + n; Row::Message(Box::new(m)) }).collect();
+    state
+}
+
+#[test]
+fn the_buttons_of_a_message_can_be_pressed() {
+    let (mut h, sent) = open(close_together(), egui::Theme::Dark);
+    over(&mut h, "And the long rope");
+    // The upper part is over the message before.
+    let more = h.get_by_label("More").rect();
+    press(&mut h, more.center_top() + egui::vec2(0.0, 3.0));
+    shot(&mut h, "message-menu.png");
+    let copy = h.get_by_label("Copy text").rect().center();
+    h.get_by_label("Pin");
+    press(&mut h, copy);
+    assert!(h.query_by_label("Copy text").is_none(), "the menu closes");
+    over(&mut h, "And the long rope");
+    let reply = h.get_by_label("Reply").rect().center();
+    press(&mut h, reply);
+    h.get_by_label_contains("Ada: And the long rope");
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::Delete { .. })));
+}
+
+#[test]
+fn shift_shows_more_buttons_and_deletes_at_once() {
+    let mut state = close_together();
+    for row in &mut state.timeline.rows { if let Row::Message(m) = row { (m.mine, m.editable) = (true, true); } }
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    over(&mut h, "And the long rope");
+    assert!(h.query_by_label("Delete at once").is_none());
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    h.run_steps(3);
+    shot(&mut h, "message-shift.png");
+    for label in ["Forward", "Copy text", "Copy link", "Pin", "Edit", "More"] { h.get_by_label(label); }
+    let delete = h.get_by_label("Delete at once").rect().center();
+    press(&mut h, delete);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Delete { event_id, thread: false } if event_id == "$event1")), "{:?}", sent.borrow());
+    assert!(h.query_by_label("Delete this message?").is_none());
+}
+
+#[test]
+fn others_messages_are_only_deleted_by_moderators() {
+    let mut state = close_together();
+    state.members[0].power = 0;
+    let (mut h, _) = open(state, egui::Theme::Dark);
+    h.event(egui::Event::ModifiersChanged(egui::Modifiers::SHIFT));
+    over(&mut h, "And the long rope");
+    h.get_by_label("Copy link");
+    assert!(h.query_by_label("Delete at once").is_none());
+}
+
+#[test]
+fn pinned_messages_stand_above_the_conversation() {
+    let mut state = sample();
+    let pinned: Vec<_> = (1..=4).map(|n| message(n, "Ada", text(&format!("Pinned thing number {n}")))).collect();
+    state.rooms[0].pinned = pinned.iter().map(|m| m.event_id.clone().unwrap()).collect();
+    state.pinned = pinned.into_iter().map(|m| Row::Message(Box::new(m))).collect();
+    let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
+    shot(&mut h, "pinned-banner.png");
+    for n in [4, 3, 2, 1, 4] {
+        h.get_by_label(&format!("Pinned message Ada: Pinned thing number {n}")).click();
+        h.run_steps(3);
+        assert!(matches!(sent.borrow().iter().rev().find(|c| matches!(c, Command::OpenAt { .. })), Some(Command::OpenAt { event_id, .. }) if *event_id == format!("$event{n}")));
+    }
+    h.get_by_label("View all").click();
+    h.run_steps(3);
+    h.get_by_label("Close list");
+    shot(&mut h, "pinned-list.png");
+    // One alone needs no list, and none no banner.
+    state.pinned.truncate(1);
+    let (h, _) = open(state.clone(), egui::Theme::Light);
+    assert!(h.query_by_label("View all").is_none() && h.query_by_label("Pinned message Ada: Pinned thing number 1").is_some());
+    state.rooms[0].pinned.clear();
+    let (h, _) = open(state, egui::Theme::Light);
+    assert!(h.query_by_label("Pinned message Ada: Pinned thing number 1").is_none());
+}
+
+#[test]
+fn calls_tell_how_they_went() {
+    let mut state = sample();
+    state.rooms[0].in_call = vec!["@ada:x".into(), "@jonas:x".into()];
+    let past = |outcome, length_ms, missed| PastCall { outcome, length_ms, missed, since_ms: now_ms() - 65_000, ..PastCall::default() };
+    let all = [("Ada", false, past(Outcome::Over, 303_000, false)), ("Ada", false, past(Outcome::Unanswered, 0, true)), ("Mira", true, past(Outcome::Unanswered, 0, false)), ("Jonas", false, past(Outcome::Declined("@mira:x".into()), 0, false)), ("Mira", true, past(Outcome::Unknown, 0, false)), ("Ada", true, past(Outcome::Running, 0, false))];
+    state.timeline.rows = all.iter().enumerate().map(|(n, (who, video, _))| Row::Message(Box::new(message(n as u64, who, Body::Call { video: *video })))).collect();
+    state.calls = all.into_iter().enumerate().map(|(n, c)| (format!("$event{n}"), c.2)).collect();
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    shot(&mut h, "past-calls.png");
+    for label in ["Voice call • 5m 3s", "Missed voice call", "Video call • No answer", "You declined a call"] { h.get_by_label(label); }
+    assert!(h.query_all_by_label_contains("1m ").count() == 1, "how long it goes on");
+    h.get_by_label("Join").click();
+    h.run_steps(3);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::StartCall { room, video: true } if room == "!garden")));
+}
+
+#[test]
+fn who_is_around_and_who_was_verified() {
+    let mut state = sample();
+    state.trusted = ["@jonas:x".to_owned()].into();
+    state.rooms[1].partner = Some("@jonas:x".into());
+    state.presence = [("@jonas:x", Around::Online, "Digging"), ("@ada:x", Around::Away, ""), ("@mira:x", Around::Offline, "")].map(|(who, state, said)| (who.to_owned(), Presence { state, said: said.into(), seen_ms: 0 })).into();
+    let (mut h, _) = open(state.clone(), egui::Theme::Dark);
+    h.get_by_label("People 12").click();
+    h.run_steps(3);
+    shot(&mut h, "people-around.png");
+    // Next to the name of the message and in the list, not on others.
+    let badges = h.query_all_by_label("Verified person").count();
+    assert!(badges >= 2, "{badges}");
+    state.timeline.room = "!jonas".into();
+    state.settings.view.layout = tessera::settings::Layout::Irc;
+    let (mut h, _) = open(state, egui::Theme::Light);
+    h.get_by_label("Online");
+    shot(&mut h, "header-around.png");
+}

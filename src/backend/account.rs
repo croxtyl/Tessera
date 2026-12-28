@@ -295,7 +295,9 @@ async fn run(client: &Client, shared: &Shared, action: Action) -> Result<()> {
         }
         Action::Status(text) => {
             use matrix_sdk::ruma::presence::PresenceState;
-            client.set_presence(PresenceState::Online, (!text.is_empty()).then_some(text), true).await?;
+            client.set_presence(PresenceState::Online, (!text.is_empty()).then(|| text.clone()), true).await?;
+            // It is said again with every sign of being around.
+            shared.update(|s| if let Some(mine) = s.presence.get_mut(&s.me.user_id) { mine.said = text; });
         }
     }
     Ok(())

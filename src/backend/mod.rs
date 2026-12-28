@@ -14,6 +14,8 @@ pub mod rooms;
 mod web;
 mod widgets;
 mod security;
+mod people;
+mod calls;
 pub mod session;
 
 use crate::{desktop, media, settings::Settings, call::{engine::{self, Control, Input}, legacy, signal::{self, DECLINE_EVENT, MEMBER_EVENT, NOTIFY_EVENT}}, model::*};
@@ -157,7 +159,6 @@ pub enum Command {
     OpenAt { room: String, event_id: String },
     OpenDate { room: String, ms: u64 },
     LoadNewer,
-    ShowPinned(bool),
     Search { query: String, room: Option<String> },
     FindPeople(String),
     PreviewLink(String),
@@ -187,7 +188,7 @@ pub enum Order { Pause(bool), Seek(u64), Speed(f32), Stop }
 type Repaint = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone)]
-struct Shared { state: Arc<Mutex<State>>, repaint: Repaint, input: InputFactory, /** No sound devices, for tests. */ silent: bool, line: legacy::Line, offer: Arc<Mutex<Option<legacy::Offer>>>, widget: widgets::Answer, /** The server no longer knows this session. */ over: Arc<tokio::sync::Notify>,
+struct Shared { state: Arc<Mutex<State>>, repaint: Repaint, input: InputFactory, /** No sound devices, for tests. */ silent: bool, line: legacy::Line, offer: Arc<Mutex<Option<legacy::Offer>>>, widget: widgets::Answer, /** The server no longer knows this session. */ over: Arc<tokio::sync::Notify>, /** Rooms or their members are different now. */ people: Arc<tokio::sync::watch::Sender<()>>,
     /** The call that is running, or saying goodbye. */ call: Arc<Mutex<Option<mpsc::UnboundedSender<Control>>>>,
     /** For work beside the others that leads to another command. */ commands: mpsc::WeakUnboundedSender<Command>, digits: link::Digits }
 
@@ -236,8 +237,9 @@ impl Backend {
     pub fn with_input(repaint: impl Fn() + Send + Sync + 'static, input: InputFactory) -> Self { Self::launch(repaint, input, true) }
 
     fn launch(repaint: impl Fn() + Send + Sync + 'static, input: InputFactory, silent: bool) -> Self {
+        crate::call::prepare();
         let (tx, rx) = mpsc::unbounded_channel();
-        let shared = Shared { state: Arc::default(), repaint: Arc::new(repaint), input, silent, line: Default::default(), offer: Arc::default(), widget: Default::default(), over: Arc::default(), call: Arc::default(), commands: tx.downgrade(), digits: Default::default() };
+        let shared = Shared { state: Arc::default(), repaint: Arc::new(repaint), input, silent, line: Default::default(), offer: Arc::default(), widget: Default::default(), over: Arc::default(), people: Arc::new(tokio::sync::watch::channel(()).0), call: Arc::default(), commands: tx.downgrade(), digits: Default::default() };
         // Known before the first picture is drawn.
         if let Ok(dir) = session::data_dir() { shared.state.lock().unwrap().settings = crate::settings::load(&dir); }
         let worker = shared.clone();
@@ -274,7 +276,7 @@ impl Drop for Task { fn drop(&mut self) { self.0.abort(); } }
 
 struct Open { timeline: Arc<SdkTimeline>, _tasks: Vec<Task> }
 
-struct Session { client: Client, sync: Arc<SyncService>, room: Option<Open>, thread: Option<Open>, pinned: Option<Open>, player: Arc<Mutex<Playing>>, recorder: Option<media::Recorder>, widget: Option<Task>, /** Signing in another device. */ link: Option<Task>, active: security::Active, _tasks: Vec<Task> }
+struct Session { client: Client, sync: Arc<SyncService>, room: Option<Open>, thread: Option<Open>, player: Arc<Mutex<Playing>>, recorder: Option<media::Recorder>, widget: Option<Task>, /** Signing in another device. */ link: Option<Task>, active: security::Active, _tasks: Vec<Task> }
 
 /// The number grows with everything that is played, so that a slow download can't replace something newer.
 #[derive(Default)]
@@ -673,6 +675,7 @@ impl Session {
                 status.change(|s| {
                     if s.rooms == rooms && s.space_children == children { return false; }
                     (s.rooms, s.space_children) = (rooms, children);
+                    status.people.send_replace(());
                     true
                 });
                 match updates.recv().await {
@@ -693,6 +696,9 @@ impl Session {
         let active = security::Active::default();
         tasks.extend(security::watch(&client, shared, &active));
         tasks.push(common::watch(&client, shared));
+        tasks.push(Task(tokio::spawn(people::around(client.clone(), shared.clone()))));
+        tasks.push(Task(tokio::spawn(people::tell(client.clone(), shared.clone()))));
+        tasks.push(Task(tokio::spawn(people::verified(client.clone(), shared.clone()))));
         client.register_notification_handler({ let shared = shared.clone(); move |n, room, _| notify(shared.clone(), n, room) }).await;
         client.add_event_handler({ let shared = shared.clone(); move |event: matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>, room: Room| {
             let shared = shared.clone();
@@ -700,7 +706,7 @@ impl Session {
         } });
 
         sync.start().await;
-        Ok(Self { client, sync, room: None, thread: None, pinned: None, player: Arc::default(), recorder: None, widget: None, link: None, active, _tasks: tasks })
+        Ok(Self { client, sync, room: None, thread: None, player: Arc::default(), recorder: None, widget: None, link: None, active, _tasks: tasks })
     }
 
     /// Makes sure that no other call is running.
@@ -725,15 +731,14 @@ impl Session {
     /// Opens a room at its newest message, or around an older one.
     async fn open_room(&mut self, shared: &Shared, id: &str, focus: Option<String>) -> Result<()> {
         let room = self.room(id)?;
-        (self.room, self.thread, self.pinned) = (None, None, None);
+        (self.room, self.thread) = (None, None);
         let draft = room.load_composer_draft(None).await.ok().flatten().map(|d| d.plain_text);
         shared.update(|s| {
             s.changed.clear();
-            s.presence.clear();
+            // The same room at another place keeps what is known about it.
+            if s.timeline.room != id { s.pinned.clear(); s.calls.clear(); s.members.clear(); }
             s.timeline = Timeline { room: id.to_owned(), loading: true, focus: focus.clone(), draft, ..Timeline::default() };
-            s.pinned.clear();
             s.thread = None;
-            s.members.clear();
         });
         if room.state() != RoomState::Joined {
             shared.update(|s| s.timeline.loading = false);
@@ -753,6 +758,7 @@ impl Session {
                         let mut members: Vec<_> = list.iter().map(rooms::row).collect();
                         members.sort_by_cached_key(|m| (m.invited, std::cmp::Reverse(m.power), m.name.to_lowercase()));
                         status.change(|s| { let new = s.members != members; s.members = members; new });
+                        status.people.send_replace(());
                     }
                     Err(e) => tracing::warn!("could not load members: {e}"),
                 }
@@ -769,7 +775,8 @@ impl Session {
         })));
         open._tasks.push(Task(tokio::spawn(security::identities(room.clone(), shared.clone()))));
         { let (status, room) = (shared.clone(), room.clone()); open._tasks.push(Task(tokio::spawn(async move { if let Some(ms) = rooms::keeps(&room).await { status.update(|s| if s.timeline.room == room.room_id().as_str() { s.timeline.keep_ms = Some(ms); }); } }))); }
-        if room.active_members_count() <= 10 { open._tasks.push(Task(tokio::spawn(presence(room.clone(), shared.clone())))); }
+        open._tasks.push(Task(tokio::spawn(calls::watch(room.clone(), shared.clone()))));
+        open._tasks.push(Task(tokio::spawn(pins(room.clone(), shared.clone()))));
         let status = shared.clone();
         let (guard, mut typing) = room.subscribe_to_typing_notifications();
         open._tasks.push(Task(tokio::spawn(async move {
@@ -854,7 +861,7 @@ impl Session {
             }
             Command::Leave(id) => { let (room, status) = (self.room(&id)?, shared.clone()); background(shared, async move { room.leave().await?; status.then(Command::CloseRoom(id)); Ok(()) }); }
             Command::CloseRoom(id) => if shared.state.lock().unwrap().timeline.room == id {
-                (self.room, self.thread, self.pinned) = (None, None, None);
+                (self.room, self.thread) = (None, None);
                 shared.update(|s| { s.timeline = Timeline::default(); s.thread = None; });
             },
             Command::Favourite { room, on } => { let room = self.room(&room)?; background(shared, async move { room.set_is_favourite(on, None).await?; Ok(()) }); }
@@ -1008,10 +1015,6 @@ impl Session {
                     Ok(())
                 });
             }
-            Command::ShowPinned(on) => {
-                shared.update(|s| s.pinned.clear());
-                self.pinned = if on { let room = self.open(false)?.room().clone(); Some(follow(shared, &room, Place::Pinned).await?) } else { None };
-            }
             Command::Search { query, room } => { let (client, status) = (self.client.clone(), shared.clone()); background(shared, async move { find::messages(&client, &status, query, room).await }); }
             Command::FindPeople(term) => { let (client, status) = (self.client.clone(), shared.clone()); background(shared, async move { find::people(&client, &status, term).await }); }
             Command::PreviewLink(url) => {
@@ -1143,21 +1146,13 @@ fn adult(text: &str) -> bool { text.to_lowercase().split(|c: char| !c.is_alphanu
 /// What rooms that are all about their call say they are.
 const VIDEO_ROOMS: [&str; 2] = ["org.matrix.msc3417.call", "io.element.video"];
 
-/// Says every minute who is around, for small rooms.
-async fn presence(room: Room, shared: Shared) {
-    use matrix_sdk::ruma::presence::PresenceState;
-    let place = room.room_id().to_string();
-    loop {
-        for member in room.members_no_sync(RoomMemberships::JOIN).await.unwrap_or_default() {
-            let user = member.user_id();
-            // Many servers don't tell.
-            let Ok(found) = room.client().fetch_presence(user).await else { return };
-            let word = match found.presence { PresenceState::Online => "online", PresenceState::Unavailable => "away", _ => "offline" };
-            #[allow(deprecated)]
-            let said = found.status_msg.filter(|m| !m.trim().is_empty()).map_or_else(|| word.to_owned(), |m| format!("{word}: {}", m.trim()));
-            shared.change(|s| s.timeline.room == place && s.presence.insert(user.to_string(), said.clone()).as_ref() != Some(&said));
-        }
-        tokio::time::sleep(Duration::from_secs(60)).await;
+/// Loads the pinned messages, once there are any. Later changes are followed by the timeline itself.
+async fn pins(room: Room, shared: Shared) {
+    let mut news = Box::pin(room.pinned_event_ids_stream());
+    while room.pinned_event_ids().unwrap_or_default().is_empty() { if news.next().await.is_none() { return; } }
+    match follow(&shared, &room, Place::Pinned).await {
+        Ok(_open) => std::future::pending().await,
+        Err(e) => tracing::warn!("pinned messages: {e:#}"),
     }
 }
 
@@ -1257,7 +1252,11 @@ async fn follow(shared: &Shared, room: &Room, place: Place) -> Result<Open> {
             let changes = news.take().map(|diffs| diffs.into_iter().map(|d| { let fresh = d.clone().map(|i| convert::row(&i, &me)); d.apply(&mut items); fresh }).collect::<Vec<_>>());
             let mut whole = changes.is_none();
             if let Some(changes) = changes { status.update(|s| if let Some(to) = view(s, &place) { for change in changes { patch(to, change); } whole = to.len() != items.len(); }); }
-            if whole { let rows: Vec<Row> = items.iter().map(|i| convert::row(i, &me)).collect(); status.update(|s| if let Some(to) = view(s, &place) { *to = rows; }); }
+            if whole {
+                let rows: Vec<Row> = items.iter().map(|i| convert::row(i, &me)).collect();
+                // What was shown before stays until these are loaded.
+                if !(rows.is_empty() && matches!(place, Place::Pinned)) { status.update(|s| if let Some(to) = view(s, &place) { *to = rows; }); }
+            }
             news = stream.next().await;
             if news.is_none() { break; }
         }
@@ -1427,6 +1426,14 @@ async fn other(room: &Room, inviter: Option<&matrix_sdk::room::RoomMember>) -> O
     room.heroes().await.into_iter().find(|h| h.user_id == user).and_then(|h| h.avatar_url).map(|u| u.to_string())
 }
 
+/// The one that a conversation of two is with.
+fn partner(room: &Room) -> Option<String> {
+    if !room.is_dm() || room.active_members_count() > 2 { return None; }
+    let targets = room.direct_targets();
+    let mut people = targets.iter().filter_map(|t| t.as_user_id()).filter(|u| *u != room.own_user_id());
+    people.next().filter(|_| people.next().is_none()).map(ToString::to_string)
+}
+
 async fn room_rows(client: &Client, slow: &mut Slow) -> (Vec<RoomRow>, BTreeMap<String, Vec<String>>) {
     let (mut rows, mut children) = (Vec::new(), BTreeMap::new());
     for room in client.rooms() {
@@ -1465,6 +1472,7 @@ async fn room_rows(client: &Client, slow: &mut Slow) -> (Vec<RoomRow>, BTreeMap<
             encrypted: room.encryption_state().is_encrypted(),
             is_space: room.is_space(),
             inviter: looked.inviter.clone(),
+            partner: partner(&room),
             video: room.room_type().is_some_and(|k| VIDEO_ROOMS.contains(&k.as_str())),
             public: room.is_public().unwrap_or(false),
             members: room.joined_members_count(),

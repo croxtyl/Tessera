@@ -839,3 +839,20 @@ The sender of this message could not be confirmed	Nie udało się potwierdzić n
 This message came from a device that isn't verified	Ta wiadomość pochodzi z niezweryfikowanego urządzenia
 This message wasn't encrypted	Ta wiadomość nie była zaszyfrowana
 Tessera is already running with this data	Tessera już działa z tymi danymi
+Let others see when I'm online	Pokazuj innym, kiedy jestem online
+More buttons on the message under the pointer. Deletes without asking.	Więcej przycisków przy wiadomości pod kursorem. Usuwa bez pytania.
+Close list	Zamknij listę
+View all	Pokaż wszystkie
+Pinned message	Przypięta wiadomość
+{} of {} pinned messages	{} z {} przypiętych wiadomości
+Last seen: {}	Ostatnio online: {}
+Verified person	Zweryfikowana osoba
+You verified this person's keys.	Klucze tej osoby zostały przez ciebie zweryfikowane.
+Hold Shift to delete without being asked	Przytrzymaj Shift, aby usunąć bez pytania
+Delete at once	Usuń od razu
+You declined a call	Połączenie odrzucone przez ciebie
+Call declined	Połączenie odrzucone
+Missed video call	Nieodebrana rozmowa wideo
+Missed voice call	Nieodebrana rozmowa głosowa
+No answer	Brak odpowiedzi
+Started by {}	Rozpoczyna: {}

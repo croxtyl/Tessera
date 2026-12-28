@@ -8755,6 +8755,7 @@ dependencies = [
  "rfd",
  "rqrr",
  "rustc-hash 2.1.5",
+ "rustls",
  "secret-service",
  "serde",
  "serde_json",

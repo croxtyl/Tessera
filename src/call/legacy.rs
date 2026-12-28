@@ -64,15 +64,13 @@ impl Line {
 pub fn start(client: Client, room: Room, line: Line, offer: Option<Offer>, video: bool, input: Input, settings: Settings, publish: Publish) -> mpsc::UnboundedSender<Control> {
     let (tx, mut rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        let mut offer = offer;
-        let error = loop {
-            match run(&client, &room, &line, offer.take(), video, &input, settings.clone(), &mut rx, &publish).await {
-                // Both called at once; theirs goes on.
-                Ok(Some(theirs)) => offer = Some(theirs),
-                Ok(None) => break None,
-                Err(e) => break Some(format!("Call ended: {e:#}")),
-            }
-        };
+        let show = publish.clone();
+        let error = super::finish(async move {
+            let mut offer = offer;
+            // If both called at once, theirs goes on.
+            while let Some(theirs) = run(&client, &room, &line, offer.take(), video, &input, settings.clone(), &mut rx, &show).await? { offer = Some(theirs); }
+            Ok(())
+        }).await;
         publish(None, error);
     });
     tx

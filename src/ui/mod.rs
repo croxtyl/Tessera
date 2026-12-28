@@ -48,6 +48,8 @@ pub struct Interface {
     sure: bool,
     /// Not now, said about verifying this session.
     later: bool,
+    /// The room, how many messages are pinned there, and which of them the banner shows.
+    pin: (String, usize, usize),
 }
 
 /// Pictures that are ready to draw, and the ones to ask for.
@@ -424,6 +426,7 @@ impl Interface {
                     if ui.small_button(if changed.verified { t("Go on without verification") } else { t("OK") }).clicked() { out.push(Command::AcceptIdentity(changed.user_id.clone())); }
                 }));
             }
+            self.banner(ui, room, state, out);
             let seen = timeline(ui, &state.timeline, &mut Desk { pics, out, composer: &mut self.main, dialog: &mut self.dialog, link: &mut link, thread: false });
             self.mark_read(state, &state.timeline, false, seen, out);
             self.effects.watch(state, ui.input(|i| i.time));
@@ -562,6 +565,7 @@ impl Interface {
             let side = if small { 24.0 } else { 32.0 };
             let face = Rect::from_center_size(inside.left_center() + vec2(8.0 + side / 2.0, 0.0), vec2(side, side));
             paint_avatar(ui, face, &room.id, &room.name, state.face(room), pics);
+            if let Some(presence) = room.partner.as_ref().and_then(|u| state.presence.get(u)) { dot(ui, face, presence, if open { p.raised } else if over { p.hover } else { p.side }); }
             // What is new stands at the end of the row, until the pointer is there to open the menu.
             let mut end = inside.right() - 8.0;
             let more = over.then(|| {
@@ -590,7 +594,10 @@ impl Interface {
             let below = if brief { String::new() } else if room.in_call.is_empty() { bidi::line(&room.preview).into_owned() } else { tf("In call: {}", &[&room.in_call.len().to_string()]) };
             let font = FontId::new(15.0, if unread { theme::bold_family() } else { egui::FontFamily::Proportional });
             let middle = rect.center().y;
-            line(ui, egui::pos2(left, if below.is_empty() { middle } else { middle - 9.0 }), end - left - 4.0, &bidi::line(&room.name), font, p.text);
+            let good = room.partner.as_ref().is_some_and(|u| state.trusted.contains(u));
+            let high = if below.is_empty() { middle } else { middle - 9.0 };
+            let wide = line(ui, egui::pos2(left, high), end - left - if good { 22.0 } else { 4.0 }, &bidi::line(&room.name), font, p.text);
+            if good { icon::badge(ui.painter(), Rect::from_center_size(egui::pos2(left + wide + 11.0, high), vec2(14.0, 14.0)), p.good, p.side); }
             if !below.is_empty() { line(ui, egui::pos2(left, middle + 11.0), end - left - 4.0, &below, FontId::proportional(13.0), if room.in_call.is_empty() { p.muted } else { p.accent }); }
             if response.clicked() { self.open(room.id.clone(), out); }
             let asked = response.secondary_clicked() || more.is_some_and(|m| m.clicked());
@@ -685,28 +692,74 @@ impl Interface {
                 let face = avatar(ui, &room.id, &room.name, state.face(room), 40.0, pics);
                 let open = !room.encrypted;
                 let name = egui::Label::new(RichText::new(bidi::line(&room.name)).size(17.0).family(theme::bold_family())).truncate().sense(Sense::click());
-                let width = (ui.available_width() - if open { 32.0 } else { 0.0 }).max(20.0);
+                let partner = room.partner.as_ref();
+                let (good, presence) = (partner.is_some_and(|u| state.trusted.contains(u)), partner.and_then(|u| state.presence.get(u)));
+                if let Some(presence) = presence { dot(ui, face.rect, presence, p.page); }
+                let width = (ui.available_width() - if open { 32.0 } else { 0.0 } - if good { 30.0 } else { 0.0 }).max(20.0);
                 let name = ui.scope(|ui| { ui.set_max_width(width); ui.add(name) }).inner.on_hover_cursor(egui::CursorIcon::PointingHand);
                 let name = if room.topic.is_empty() { name } else { name.on_hover_text(bidi::line(&room.topic)) };
+                if good { trusted(ui, 18.0); }
                 if open {
                     let (rect, lock) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
                     icon::paint(ui.painter(), rect, Icon::LockOff, p.muted);
                     lock.on_hover_text(t("Not encrypted"));
+                }
+                if let Some(presence) = presence && ui.available_width() > 60.0 {
+                    ui.add(egui::Label::new(RichText::new(around(presence)).size(13.0).color(p.muted)).truncate()).on_hover_text(&presence.said);
                 }
                 if joined && (face.clicked() || name.clicked()) { self.beside(Side::Info, room, state, out); }
             });
         });
     }
 
+    /// The pinned messages above the conversation, one at a time. Each click leads to one and brings up the one before it.
+    fn banner(&mut self, ui: &mut Ui, room: &RoomRow, state: &State, out: &mut Vec<Command>) {
+        let p = palette(ui.ctx());
+        let pinned: Vec<&Message> = state.pinned.iter().filter_map(|r| match r { Row::Message(m) if m.event_id.as_ref().is_some_and(|id| room.pinned.contains(id)) => Some(&**m), _ => None }).collect();
+        let count = pinned.len();
+        if self.pin.0 != room.id || self.pin.1 != count { self.pin = (room.id.clone(), count, count.saturating_sub(1)); }
+        let Some(m) = pinned.get(self.pin.2) else { return };
+        let now = self.pin.2;
+        Panel::top("pinned-banner").exact_size(if count > 1 { 60.0 } else { 48.0 }).frame(Frame::new().fill(p.page).inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 })).show(ui, |ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if count > 1 {
+                let open = self.side == Side::Pinned && state.thread.is_none();
+                if ui.button(if open { t("Close list") } else { t("View all") }).clicked() { self.beside(Side::Pinned, room, state, out); }
+            }
+            let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
+            let text = format!("{}: {}", m.sender_name, message::gist(&m.body));
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{} {text}", t("Pinned message"))));
+            if response.hovered() || response.has_focus() { ui.painter().rect_filled(rect.shrink2(vec2(0.0, 5.0)), 8, p.hover); }
+            let mut left = rect.left() + 8.0;
+            if count > 1 {
+                // Never more than three marks; with more messages they stand for the group that the current one is in.
+                let marks = count.min(3);
+                let (first, tall) = (now / marks * marks, (rect.height() - 20.0) / marks as f32);
+                for i in 0..marks {
+                    if first + i >= count { continue; }
+                    let top = rect.top() + 10.0 + tall * i as f32;
+                    ui.painter().rect_filled(Rect::from_min_size(egui::pos2(left, top), vec2(2.0, tall - 2.0)), 1, if first + i == now { p.accent } else { p.border });
+                }
+                left += 12.0;
+            }
+            icon::paint(ui.painter(), Rect::from_center_size(egui::pos2(left + 10.0, rect.center().y), vec2(20.0, 20.0)), Icon::Pin, p.muted);
+            left += 30.0;
+            let wide = rect.right() - left - 8.0;
+            if count > 1 { line(ui, egui::pos2(left, rect.center().y - 10.0), wide, &tf("{} of {} pinned messages", &[&(now + 1).to_string(), &count.to_string()]), FontId::new(13.0, theme::bold_family()), p.accent); }
+            line(ui, egui::pos2(left, rect.center().y + if count > 1 { 10.0 } else { 0.0 }), wide, &bidi::line(&text), FontId::proportional(14.5), p.text);
+            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(id) = &m.event_id {
+                out.push(Command::OpenAt { room: room.id.clone(), event_id: id.clone() });
+                self.pin.2 = now.checked_sub(1).unwrap_or(count - 1);
+            }
+        }));
+    }
+
     /// Opens something next to the conversation, or closes it if it is there already.
     fn beside(&mut self, side: Side, room: &RoomRow, state: &State, out: &mut Vec<Command>) {
         let same = self.side == side && state.thread.is_none();
-        if self.side == Side::Pinned { out.push(Command::ShowPinned(false)); }
         if state.thread.is_some() { out.push(Command::CloseThread); }
         self.side = if same { Side::None } else { side };
         self.looking.focus = true;
         match self.side {
-            Side::Pinned => out.push(Command::ShowPinned(true)),
             Side::Polls => out.push(Command::Room { room: room.id.clone(), action: crate::backend::rooms::Action::Polls }),
             Side::Threads => out.push(Command::Room { room: room.id.clone(), action: crate::backend::rooms::Action::Threads }),
             _ => {}
@@ -742,14 +795,16 @@ fn spinner(ui: &mut Ui) -> egui::Response {
 /// A round button that only shows an icon. Screen readers get its label, and so does who rests the pointer on it.
 fn icon_button(ui: &mut Ui, icon: Icon, label: &str, size: f32) -> egui::Response { icon_toggle(ui, icon, label, size, false) }
 
-fn icon_toggle(ui: &mut Ui, icon: Icon, label: &str, size: f32, on: bool) -> egui::Response {
+fn icon_toggle(ui: &mut Ui, icon: Icon, label: &str, size: f32, on: bool) -> egui::Response { let p = palette(ui.ctx()); icon_colored(ui, icon, label, size, on, p.muted, p.text) }
+
+fn icon_colored(ui: &mut Ui, icon: Icon, label: &str, size: f32, on: bool, usual: Color32, touched: Color32) -> egui::Response {
     let p = palette(ui.ctx());
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let enabled = ui.is_enabled();
     response.widget_info(|| if on { egui::WidgetInfo::selected(egui::Role::Button, enabled, true, label) } else { egui::WidgetInfo::labeled(egui::Role::Button, enabled, label) });
     let over = response.hovered() || response.has_focus();
     if over || on { ui.painter().circle_filled(rect.center(), size / 2.0, if on { p.tint } else { p.raised }); }
-    icon::paint(ui.painter(), icon::within(rect, (size * 0.6).min(24.0)), icon, if on { p.accent } else if over { p.text } else { p.muted });
+    icon::paint(ui.painter(), icon::within(rect, (size * 0.6).min(24.0)), icon, if on { p.accent } else if over { touched } else { usual });
     response.on_hover_text(label)
 }
 
@@ -759,6 +814,45 @@ fn item(ui: &mut Ui, icon: Icon, label: &str, color: Color32) -> egui::Response 
     let response = ui.add(button);
     icon::paint(ui.painter(), icon::before(response.rect), icon, if color == palette(ui.ctx()).text { palette(ui.ctx()).muted } else { color });
     response
+}
+
+/// Whether someone is around, at the edge of their picture.
+fn dot(ui: &Ui, face: Rect, presence: &Presence, back: Color32) {
+    let p = palette(ui.ctx());
+    let r = (face.width() * 0.13).clamp(3.5, 6.5);
+    let at = face.right_bottom() - vec2(r, r);
+    ui.painter().circle_filled(at, r + 2.0, back);
+    match presence.state {
+        Around::Online => { ui.painter().circle_filled(at, r, p.good); }
+        // Not only told apart by the colour.
+        Around::Away => { ui.painter().circle_stroke(at, r - 0.75, Stroke::new(1.5, p.good)); ui.painter().circle_filled(at, r * 0.35, p.good); }
+        Around::Offline => { ui.painter().circle_stroke(at, r - 0.75, Stroke::new(1.5, p.muted)); }
+    }
+}
+
+/// The same in words.
+fn around(presence: &Presence) -> String {
+    match presence.state {
+        Around::Online => t("Online").into(),
+        Around::Away => t("Away").into(),
+        Around::Offline if presence.seen_ms > 0 => tf("Last seen: {}", &[&when(presence.seen_ms)]),
+        Around::Offline => t("Offline").into(),
+    }
+}
+
+/// Says that somebody's keys were compared.
+fn trusted(ui: &mut Ui, size: f32) {
+    let p = palette(ui.ctx());
+    let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, t("Verified person")));
+    icon::badge(ui.painter(), rect, p.good, p.page);
+    response.on_hover_text(t("You verified this person's keys."));
+}
+
+/// How long something took.
+fn lasted(ms: u64) -> String {
+    let s = ms / 1_000;
+    match (s / 3_600, s / 60 % 60, s % 60) { (0, 0, s) => format!("{s}s"), (0, m, s) => format!("{m}m {s}s"), (h, m, s) => format!("{h}h {m}m {s}s") }
 }
 
 /// A page of a dialog, in the list at its side.
@@ -1011,11 +1105,14 @@ fn linking(ui: &mut Ui, link: &Link, here: bool, digits: &mut String, out: &mut 
 }
 
 /// One line of text with its middle at this height, cut off where it gets too long.
-fn line(ui: &Ui, at: egui::Pos2, width: f32, text: &str, font: FontId, color: Color32) {
+/// Returns how wide it became.
+fn line(ui: &Ui, at: egui::Pos2, width: f32, text: &str, font: FontId, color: Color32) -> f32 {
     let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
     let galley = ui.painter().layout_job(job);
+    let wide = galley.size().x;
     ui.painter().galley(at - vec2(0.0, galley.size().y / 2.0), galley, color);
+    wide
 }
 
 /// A line across the conversation with words in the middle.

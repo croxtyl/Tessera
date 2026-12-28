@@ -44,7 +44,7 @@ pub type Publish = Arc<dyn Fn(Option<Call>, Option<String>) + Send + Sync>;
 pub fn start(client: Client, room: MatrixRoom, video: bool, input: Input, settings: Settings, publish: Publish) -> mpsc::UnboundedSender<Control> {
     let (tx, rx) = mpsc::unbounded_channel();
     tokio::spawn(async move {
-        let error = run(client, room, video, input, settings, rx, publish.clone()).await.err().map(|e| format!("Call ended: {e:#}"));
+        let error = super::finish(run(client, room, video, input, settings, rx, publish.clone())).await;
         publish(None, error);
     });
     tx
@@ -559,6 +559,8 @@ async fn run(client: Client, room: MatrixRoom, video: bool, input: Input, mut se
                 let fresh = engine.news(&people);
                 if settings.calls.sounds && audio.is_some() && !view.deaf && let Some(chime) = fresh { crate::media::chime(chime, settings.calls.loudness); }
                 view.people = engine.people(&people, view.mic);
+                // It may be trying to get through again.
+                view.connected = engine.links[&own_service].room.connection_state() == ConnectionState::Connected;
                 publish(Some(view.clone()), None);
             }
         }
@@ -603,10 +605,14 @@ const SHOWN_MS: u64 = 3_000;
 fn hand(membership: &str) -> Value { json!({ "m.relates_to": { "rel_type": "m.annotation", "event_id": membership, "key": signal::HAND } }) }
 
 async fn service_url(client: &Client) -> Result<Option<(String, Option<String>)>> {
-    let found = client.discover_rtc_transports().await?.unwrap_or_default();
-    let found: Vec<Value> = found.iter().filter_map(|t| serde_json::to_value(t).ok()).collect();
-    // Others have to know whose homeserver to ask about a media server named directly.
-    Ok(signal::address(&found).map(|(at, server)| if signal::is_media_server(&at) { (at, server.or_else(|| client.user_id().map(|u| u.server_name().to_string()))) } else { (at, None) }))
+    let usable = |found: Vec<_>| {
+        let found: Vec<Value> = found.iter().filter_map(|t| serde_json::to_value(t).ok()).collect();
+        // Others have to know whose homeserver to ask about a media server named directly.
+        signal::address(&found).map(|(at, server)| if signal::is_media_server(&at) { (at, server.or_else(|| client.user_id().map(|u| u.server_name().to_string()))) } else { (at, None) })
+    };
+    if let Some(own) = client.discover_rtc_transports().await?.and_then(usable) { return Ok(Some(own)); }
+    // Newer homeservers answer with an empty list when their call service is only named in the well-known file, and then nobody looks there.
+    Ok(usable(client.well_known_rtc_transports().await?))
 }
 
 /// Everyone in the call, oldest first. Only current room members count.

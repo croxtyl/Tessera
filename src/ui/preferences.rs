@@ -15,7 +15,7 @@ pub(super) struct Page {
 }
 
 impl Page {
-    pub fn open(state: &State) -> Self { Self { name: state.me.name.clone(), status: state.presence.get(&state.me.user_id).and_then(|s| s.split_once(": ")).map(|s| s.1.to_owned()).unwrap_or_default(), ..Self::default() } }
+    pub fn open(state: &State) -> Self { Self { name: state.me.name.clone(), status: state.presence.get(&state.me.user_id).map(|p| p.said.clone()).unwrap_or_default(), ..Self::default() } }
     pub fn sessions(state: &State) -> Self { Self { tab: Tab::Sessions, ..Self::open(state) } }
     pub fn security(state: &State) -> Self { Self { tab: Tab::Security, ..Self::open(state) } }
     /// Passwords shouldn't outlive the dialog.
@@ -325,6 +325,7 @@ fn messages(ui: &mut Ui, settings: &mut Settings, state: &State, out: &mut Vec<C
     ui.checkbox(&mut settings.link_previews_encrypted, t("Preview links in encrypted rooms (tells your server about them)"));
     ui.separator();
     ui.checkbox(&mut settings.send_receipts, t("Let others see what I've read"));
+    ui.checkbox(&mut settings.send_presence, t("Let others see when I'm online"));
     ui.checkbox(&mut settings.send_typing, t("Let others see when I'm typing"));
     ui.separator();
     ui.checkbox(&mut settings.spelling, t("Check spelling"));

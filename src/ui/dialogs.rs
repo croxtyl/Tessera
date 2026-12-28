@@ -199,11 +199,12 @@ impl Interface {
                 Dialog::Person(id) => {
                     let found = state.members.iter().chain(&state.people_found).find(|m| m.user_id == *id).cloned().unwrap_or_else(|| MemberRow { user_id: id.clone(), name: id.clone(), ..MemberRow::default() });
                     ui.horizontal(|ui| {
-                        avatar(ui, id, &found.name, found.avatar.as_deref(), 56.0, pics);
+                        let face = avatar(ui, id, &found.name, found.avatar.as_deref(), 56.0, pics);
+                        if let Some(presence) = state.presence.get(id) { dot(ui, face.rect, presence, ui.visuals().window_fill); }
                         ui.vertical(|ui| {
-                            ui.heading(&found.name);
+                            ui.horizontal(|ui| { ui.heading(&found.name); if state.trusted.contains(id) { trusted(ui, 18.0); } });
                             ui.add(egui::Label::new(RichText::new(id.as_str()).color(p.muted)).selectable(true));
-                            let state = state.presence.get(id).map_or(String::new(), |s| { let (word, said) = s.split_once(": ").unwrap_or((s, "")); format!("{}  {said}", match word { "online" => t("Online"), "away" => t("Away"), _ => t("Offline") }) });
+                            let state = state.presence.get(id).map_or(String::new(), |p| format!("{}  {}", around(p), p.said));
                             ui.label(RichText::new(format!("{}  {state}", side::role(found.power))).small().color(p.muted));
                         });
                     });
@@ -376,7 +377,7 @@ impl Interface {
                     ui.heading(t("Commands and shortcuts"));
                     ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
                         egui::Grid::new("shortcuts").num_columns(2).spacing([18.0, 4.0]).show(ui, |ui| {
-                            for (keys, what) in [("Ctrl+K", t("Find a conversation")), ("Ctrl+F", t("Search messages")), ("Ctrl+,", t("Settings")), ("Ctrl+/", t("Commands and shortcuts")), ("Alt+↑ / Alt+↓", t("Previous or next conversation")), ("Alt+Shift+↑ / Alt+Shift+↓", t("Previous or next unread conversation")), ("Shift+Esc", t("Mark everything as read")), ("Ctrl+Alt+H", t("Home")), ("Ctrl+.", t("Room info")), ("Ctrl+Shift+U", t("Send files")), ("Ctrl+D", t("Mute or unmute in a call")), ("Ctrl+E", t("Camera on or off in a call")), ("Ctrl+Q", t("Quit")), ("↑", t("Edit your last message")), ("Shift+Enter", t("New line"))] {
+                            for (keys, what) in [("Ctrl+K", t("Find a conversation")), ("Ctrl+F", t("Search messages")), ("Ctrl+,", t("Settings")), ("Ctrl+/", t("Commands and shortcuts")), ("Alt+↑ / Alt+↓", t("Previous or next conversation")), ("Alt+Shift+↑ / Alt+Shift+↓", t("Previous or next unread conversation")), ("Shift+Esc", t("Mark everything as read")), ("Shift", t("More buttons on the message under the pointer. Deletes without asking.")), ("Ctrl+Alt+H", t("Home")), ("Ctrl+.", t("Room info")), ("Ctrl+Shift+U", t("Send files")), ("Ctrl+D", t("Mute or unmute in a call")), ("Ctrl+E", t("Camera on or off in a call")), ("Ctrl+Q", t("Quit")), ("↑", t("Edit your last message")), ("Shift+Enter", t("New line"))] {
                                 ui.label(RichText::new(keys).monospace()); ui.label(what); ui.end_row();
                             }
                             for (name, takes, what) in slash::COMMANDS { ui.label(RichText::new(format!("/{name} {}", t(takes))).monospace()); ui.label(t(what)); ui.end_row(); }

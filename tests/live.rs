@@ -267,9 +267,7 @@ fn every_kind_of_message() {
     let first = say(&ann, "the first zucchini");
     ann.send(Command::Pin { event_id: first.clone(), pinned: true });
     wait(&ben, "the pin", |s| s.rooms.iter().any(|r| r.id == room && r.pinned.contains(&first)).then_some(()));
-    ben.send(Command::ShowPinned(true));
     wait(&ben, "the pinned message", |s| s.pinned.iter().any(|r| matches!(r, Row::Message(m) if m.event_id.as_ref() == Some(&first))).then_some(()));
-    ben.send(Command::ShowPinned(false));
     ann.send(Command::OpenThread(first.clone()));
     wait(&ann, "the thread", |s| s.thread.as_ref().filter(|t| !t.1.loading).map(|_| ()));
     ann.send(Command::Send { text: "in the thread".into(), reply_to: None, thread: true });
@@ -488,6 +486,14 @@ fn direct_calls() {
     wait(&ann, "ben's ring", |s| s.ringing.clone());
     ben.send(Command::LeaveCall);
     wait(&ann, "the ring to stop", |s| s.ringing.is_none().then_some(()));
+    // All of that can be read in the conversation afterwards.
+    for (me, missed) in [(&ann, true), (&ben, false)] {
+        wait(me, "how the calls went", |s| {
+            let calls: Vec<_> = s.timeline.rows.iter().filter_map(|r| match r { Row::Message(m) if matches!(m.body, Body::Call { .. }) => s.calls.get(m.event_id.as_ref()?), _ => None }).collect();
+            let [talk, refused, given_up] = calls[..] else { return None };
+            (talk.outcome == Outcome::Over && talk.video && talk.length_ms > 1_000 && refused.outcome == Outcome::Declined(b.clone()) && given_up.outcome == Outcome::Unanswered && given_up.missed == missed).then_some(())
+        });
+    }
     no_errors(&[&ann, &ben]);
     let _ = std::fs::remove_dir_all(root);
 }
@@ -672,7 +678,7 @@ fn lists_zones_polls_and_files() {
     assert_eq!(found.1.iter().map(|p| (p.question.as_str(), p.closed, p.event_id.as_str())).collect::<Vec<_>>(), [("Which day?", true, poll.as_str())]);
 
     // Bridges and how long messages are kept are read from the room.
-    for (kind, key, content) in [("m.room.retention", "", r#"{"max_lifetime":864000000}"#), ("uk.half-shot.bridge", "x", r##"{"bridgebot":"@bot:x","protocol":{"id":"irc","displayname":"IRC"},"channel":{"id":"#garden"}}"##)] { ann.send(Command::Room { room: room.clone(), action: rooms::Action::SendRaw { kind: kind.into(), state_key: Some(key.into()), content: content.into() } }); }
+    for (kind, key, content) in [("m.room.retention", "", r#"{"max_lifetime":864000000}"#), ("uk.half-shot.bridge", "x", r##"{"bridgebot":"@bot:x","protocol":{"id":"irc","displayname":"IRC"},"channel":{"id":"#garden"}}"##)] { ann.send(Command::Room { room: room.clone(), action: tessera::backend::rooms::Action::SendRaw { kind: kind.into(), state_key: Some(key.into()), content: content.into() } }); }
     wait(&ann, "both settings", |s| s.notice.is_some().then_some(()));
     let details = loop {
         ann.send(Command::Room { room: room.clone(), action: rooms::Action::Load });
@@ -1053,6 +1059,56 @@ fn faces_of_people() {
     std::thread::sleep(Duration::from_secs(1));
     let ben = start(&root.join("b"));
     wait(&ben, "the face in the list after a restart", |s| s.rooms.iter().any(|r| r.id == room && s.face(r) == Some(face.as_str())).then_some(()));
+    no_errors(&[&ann, &ben]);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+#[ignore = "needs a homeserver"]
+fn who_is_around_verified_and_was_in_a_call() {
+    let root = std::env::temp_dir().join(format!("tessera-around-{}", std::process::id()));
+    let (ann, ben, room) = pair(&root, true, true);
+    let (a, b) = (ann.state().me.user_id.clone(), ben.state().me.user_id.clone());
+    wait(&ann, "the one she talks to", |s| s.rooms.iter().any(|r| r.id == room && r.partner.as_ref() == Some(&b)).then_some(()));
+
+    // Only who looks at the window is around.
+    ben.send(Command::Account(tessera::backend::account::Action::Status("Digging".into())));
+    ben.set_focused(true);
+    wait_for(&ann, 80, "ben being online", |s| s.presence.get(&b).filter(|p| p.state == Around::Online && p.said == "Digging").map(|_| ()));
+
+    assert!(!ann.state().trusted.contains(&b));
+    ann.send(Command::Verify(Some(b.clone())));
+    wait(&ben, "the request", |s| s.verify.as_ref().filter(|v| v.stage == Stage::Asked).map(|_| ()));
+    ben.send(Command::AcceptVerification);
+    let pictures = |s: &State| s.verify.as_ref().and_then(|v| if let Stage::Compare(e) = &v.stage { Some(e.clone()) } else { None });
+    assert_eq!(wait(&ann, "pictures", pictures), wait(&ben, "pictures", pictures));
+    ann.send(Command::CompareResult(true));
+    ben.send(Command::CompareResult(true));
+    wait(&ann, "the badge for ben", |s| s.trusted.contains(&b).then_some(()));
+    wait(&ben, "the badge for ann", |s| s.trusted.contains(&a).then_some(()));
+
+    // What a group call leaves behind in the room, without the call itself.
+    use tessera::call::signal;
+    let event = |who: &Backend, kind: &str, key: Option<String>, content: serde_json::Value| who.send(Command::Room { room: room.clone(), action: tessera::backend::rooms::Action::SendRaw { kind: kind.into(), state_key: key, content: content.to_string() } });
+    let state = |who: &Backend, on: bool| {
+        let me = who.state().me.clone();
+        let content = if on { signal::membership(&me.device_id, "id", &("https://sfu.test".into(), None), &room, signal::EXPIRY_MS, None, true) } else { serde_json::json!({}) };
+        event(who, signal::MEMBER_EVENT, Some(format!("_{}_{}_m.call", me.user_id, me.device_id)), content);
+    };
+    state(&ann, true);
+    let any = body(&ann.state(), |m| m.event_id.clone()).unwrap();
+    event(&ann, signal::NOTIFY_EVENT, None, signal::ring(&any, false, true, now_ms()));
+    let call = |s: &State| s.calls.values().find(|c| !c.direct).cloned();
+    wait(&ben, "a call going on", |s| call(s).filter(|c| c.outcome == Outcome::Running && c.video));
+    state(&ben, true);
+    wait(&ben, "both in it", |s| call(s).filter(|c| c.people.len() == 2));
+    std::thread::sleep(Duration::from_secs(3));
+    state(&ann, false);
+    state(&ben, false);
+    for me in [&ann, &ben] {
+        wait(me, "how long it took", |s| call(s).filter(|c| c.outcome == Outcome::Over && (2_000..20_000).contains(&c.length_ms)));
+        wait(me, "the call in the conversation", |s| body(s, |m| matches!(m.body, Body::Call { video: true }).then_some(())));
+    }
     no_errors(&[&ann, &ben]);
     let _ = std::fs::remove_dir_all(root);
 }

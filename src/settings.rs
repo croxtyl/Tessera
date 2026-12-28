@@ -84,6 +84,8 @@ pub struct Settings {
     pub enter_sends: bool,
     pub markdown: bool,
     pub send_receipts: bool,
+    /// Tells others that the user is online while the window is used.
+    pub send_presence: bool,
     pub send_typing: bool,
     pub link_previews: bool,
     /// Tells the server about links in rooms it otherwise couldn't read.
@@ -135,7 +137,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             look: Look::System, language: String::new(), zoom: 1.0, compact: false, last_messages: true, order: Order::Activity, closed: Default::default(), show_joins: true, clock_24h: true, enter_sends: true, markdown: true,
-            send_receipts: true, send_typing: true, link_previews: true, link_previews_encrypted: false, load_pictures: true, notifications: true,
+            send_receipts: true, send_presence: true, send_typing: true, link_previews: true, link_previews_encrypted: false, load_pictures: true, notifications: true,
             notification_text: true, sounds: true, tray: true, autostart: false, spelling: true, dictionary: String::new(), developer: false, new_calls: false, relay_only: false, only_verified: false, open_links: false,
             microphone: String::new(), speaker: String::new(), camera: String::new(), calls: Calls::default(), view: View::default(), writing: Writing::default(),
             font: String::new(), colours: String::new(), warn_quit: false, shy: false, updates: false, searches: Vec::new(), nsfw: false, home_all: true, tell_zone: false,

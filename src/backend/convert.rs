@@ -1,7 +1,7 @@
 //! Turns SDK timeline items into the plain rows the interface draws.
 use crate::i18n::{t, tf};
 use crate::model::*;
-use matrix_sdk::ruma::{UserId, events::room::{MediaSource, message::{FormattedBody, MessageFormat, MessageType}}};
+use matrix_sdk::ruma::{UserId, events::{room::{MediaSource, message::{FormattedBody, MessageFormat, MessageType}}, rtc::notification::CallIntent}};
 use matrix_sdk_ui::timeline::{
     EventSendState, EventTimelineItem, MembershipChange, MsgLikeKind, TimelineDetails, TimelineEventShieldState, TimelineEventShieldStateCode as Code,
     TimelineItem, TimelineItemContent, TimelineItemKind, VirtualTimelineItem,
@@ -181,7 +181,8 @@ fn body(content: &TimelineItemContent, sender: &str, me: &UserId) -> Body {
         }),
         TimelineItemContent::FailedToParseMessageLike { event_type, .. } => Body::Status(tf("{} sent an unreadable {} event", &[sender, &event_type.to_string()])),
         TimelineItemContent::FailedToParseState { event_type, .. } => Body::Status(tf("{} set an unreadable {} event", &[sender, &event_type.to_string()])),
-        TimelineItemContent::CallInvite | TimelineItemContent::RtcNotification { .. } => Body::Status(tf("{} started a call", &[sender])),
+        TimelineItemContent::CallInvite => Body::Call { video: false },
+        TimelineItemContent::RtcNotification { call_intent, .. } => Body::Call { video: matches!(call_intent, Some(CallIntent::Video)) },
     }
 }
 
@@ -223,6 +224,7 @@ pub fn summary(content: &TimelineItemContent, sender: &str, me: &UserId) -> Stri
         Body::Text { plain, .. } => plain,
         Body::Media { media, caption } => caption.unwrap_or(media.name),
         Body::Location { text, .. } | Body::Status(text) => text,
+        Body::Call { .. } => tf("{} started a call", &[sender]),
         Body::Poll(p) => tf("Poll: {}", &[&p.question]),
         Body::Redacted => t("Message deleted").into(),
         Body::Undecryptable => t("Can't decrypt this message").into(),

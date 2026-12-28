@@ -45,6 +45,8 @@ pub struct RoomRow {
     pub is_space: bool,
     /// Who sent the invitation.
     pub inviter: Option<String>,
+    /// The other one in a conversation of two.
+    pub partner: Option<String>,
     /// One that is all about its call.
     pub video: bool,
     /// Anyone can join.
@@ -88,9 +90,25 @@ pub enum Body {
     Poll(Poll),
     Redacted,
     Undecryptable,
+    /// Someone called. How it went is in [`State::calls`].
+    Call { video: bool },
     /// Membership and settings changes, shown as a compact line.
     Status(String),
 }
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Outcome { /** Too little of the room is loaded to tell. */ #[default] Unknown, Running, Over, Unanswered, /** And by whom. */ Declined(String) }
+
+/// A call as far as the room's history tells about it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PastCall { pub video: bool, /** Between two people, without a call server. */ pub direct: bool, pub outcome: Outcome, /** Nobody answered, and the user wasn't the one who called. */ pub missed: bool, /** When people began to talk, or when it started. */ pub since_ms: u64, /** Zero if that isn't known. */ pub length_ms: u64, pub people: Vec<String> }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Around { Online, Away, #[default] Offline }
+
+/// Whether someone is around, and what they say about it themselves.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Presence { pub state: Around, pub said: String, /** When they were last active, or zero. */ pub seen_ms: u64 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Delivery { #[default] Sent, Sending, Failed }
@@ -347,7 +365,12 @@ pub struct State {
     /// Source of an event, or room state, for developers.
     pub raw: Option<(String, String)>,
     pub widget_ask: Option<WidgetAsk>,
-    pub presence: BTreeMap<String, String>,
+    /// Only holds people whose server tells.
+    pub presence: BTreeMap<String, Presence>,
+    /// People whose keys were compared with ours.
+    pub trusted: std::collections::BTreeSet<String>,
+    /// Calls of the open room, by the event that announced them.
+    pub calls: BTreeMap<String, PastCall>,
     pub space_rooms: Vec<Listed>,
     pub settings: crate::settings::Settings,
     pub common: Common,

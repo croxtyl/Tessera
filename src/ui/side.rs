@@ -11,7 +11,7 @@ impl Interface {
     pub(super) fn side(&mut self, ui: &mut Ui, room: &RoomRow, state: &State, pics: &mut Pictures, link: &mut Option<String>, out: &mut Vec<Command>) {
         let p = palette(ui.ctx());
         let closed = Panel::top("side-title").exact_size(64.0).frame(Frame::new().inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 })).show(ui, |ui| title(ui, match self.side { Side::Info => t("Room info"), Side::Members => t("People"), Side::Pinned => t("Pinned messages"), Side::Threads => t("Threads"), Side::Polls => t("Polls"), Side::Search => t("Search"), Side::None => "" })).inner;
-        if closed { if self.side == Side::Pinned { out.push(Command::ShowPinned(false)); } self.side = Side::None; return; }
+        if closed { self.side = Side::None; return; }
         let empty = |ui: &mut Ui, text: &str| { ui.label(RichText::new(text).color(p.muted)); };
         Frame::new().inner_margin(Margin::symmetric(12, 12)).show(ui, |ui| match self.side {
             Side::None => {}
@@ -140,17 +140,18 @@ impl Interface {
                 ui.set_width(ui.available_width());
                 ui.add_space(4.0);
                 let face = avatar(ui, &m.user_id, &m.name, m.avatar.as_deref(), 32.0, pics);
-                if state.presence.get(&m.user_id).is_some_and(|s| s.starts_with("online")) {
-                    ui.painter().circle_filled(face.rect.right_bottom() - vec2(4.0, 4.0), 6.0, p.side);
-                    ui.painter().circle_filled(face.rect.right_bottom() - vec2(4.0, 4.0), 4.0, p.good);
-                }
+                if let Some(presence) = state.presence.get(&m.user_id) { dot(ui, face.rect, presence, p.side); }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(6.0);
                     let role = if m.invited { t("Invited") } else { role(m.power) };
                     if !role.is_empty() { ui.label(RichText::new(role).small().color(p.muted)); }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(bidi::line(&m.name)).truncate()));
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        let good = state.trusted.contains(&m.user_id);
+                        ui.scope(|ui| { ui.set_max_width((ui.available_width() - if good { 22.0 } else { 0.0 }).max(10.0)); ui.add(egui::Label::new(bidi::line(&m.name)).truncate()); });
+                        if good { trusted(ui, 16.0); }
+                    });
                 });
-            }).response.interact(Sense::click()).on_hover_text(&m.user_id);
+            }).response.interact(Sense::click()).on_hover_text(state.presence.get(&m.user_id).map_or_else(|| m.user_id.clone(), |p| format!("{}\n{} {}", m.user_id, around(p), p.said)));
             if ui.rect_contains_pointer(row.rect) { ui.painter().set(back, egui::Shape::rect_filled(row.rect, 8, p.hover)); }
             if row.clicked() { self.dialog = Dialog::Person(m.user_id.clone()); }
             row.context_menu(|ui| self.person_actions(ui, m, state, out));

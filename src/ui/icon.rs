@@ -154,6 +154,14 @@ pub(super) fn paint(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
     }
 }
 
+/// A filled shield with a check mark, for people whose keys are known to be theirs.
+pub(super) fn badge(painter: &Painter, rect: Rect, fill: Color32, mark: Color32) {
+    let unit = rect.width().min(rect.height()) / 24.0;
+    let pen = Pen { painter, corner: rect.center() - vec2(12.0, 12.0) * unit, unit, stroke: Stroke::new(2.8 * unit, fill) };
+    pen.fill(&[(12.0, 1.5), (21.0, 5.0), (21.0, 12.0), (18.0, 18.0), (12.0, 22.5), (6.0, 18.0), (3.0, 12.0), (3.0, 5.0)]);
+    Pen { stroke: Stroke::new((2.8 * unit).max(1.3), mark), ..pen }.line(&[(7.5, 12.0), (10.8, 15.3), (16.5, 8.8)]);
+}
+
 /// Where a small icon goes that stands in the middle of `rect`.
 pub(super) fn within(rect: Rect, side: f32) -> Rect { Rect::from_center_size(rect.center(), vec2(side, side)) }
 

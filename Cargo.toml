@@ -38,6 +38,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 notify-rust = "4"
 rfd = "0.15"
 directories = "6"
+# LiveKit brings two kinds of cryptography along and picks neither; see `call::prepare`.
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 base64 = "0.22"
 rand = "0.9"
