@@ -573,6 +573,10 @@ fn group_call(new: bool, element_new: bool) {
     r.step("Element's screen in Tessera", || {
         el.call("the button", "(()=>{const b=document.querySelector('[data-testid=incall_screenshare]');if(!b)return false;b.click();return true})()");
         see(&ann, "the screen", |s| person(s, &el.user, |p| p.screen.as_ref().is_some_and(|f| f.width > 100)));
+        for hidden in [true, false] {
+            ann.send(Command::HideScreen { user: el.user.clone(), device: el.device.clone(), on: hidden });
+            see(&ann, "the screen hidden or back", |s| person(s, &el.user, |p| p.hidden == hidden && p.screen.is_none() == hidden));
+        }
         el.call("the button", "(()=>{document.querySelector('[data-testid=incall_screenshare]').click();return true})()");
         see(&ann, "the end of it", |s| person(s, &el.user, |p| p.screen.is_none()));
     });

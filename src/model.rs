@@ -448,6 +448,8 @@ pub struct Caller {
     pub locked: bool,
     pub video: Option<std::sync::Arc<Frame>>,
     pub screen: Option<std::sync::Arc<Frame>>,
+    /// They share a screen, which the user doesn't want to see.
+    pub hidden: bool,
 }
 
 #[derive(Clone, Debug, Default)]

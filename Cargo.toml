@@ -20,7 +20,8 @@ path = "src/main.rs"
 matrix-sdk = { version = "0.21", features = ["bundled-sqlite", "markdown", "sso-login", "qrcode", "socks", "experimental-send-custom-to-device", "experimental-search", "experimental-widgets", "experimental-element-recent-emojis", "unstable-msc4354"] }
 matrix-sdk-base = "0.21"
 matrix-sdk-ui = "0.21"
-livekit = { version = "0.15", features = ["rustls-tls-native-roots"] }
+# Without the GLib loop, WebRTC never hears the desktop portal's answers, and no screen can be shared on Wayland.
+livekit = { version = "0.15", features = ["rustls-tls-native-roots", "glib-main-loop"] }
 # Ours differs from the published one; see vendor/README.md.
 webrtc-sys = "0.4.2"
 eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "accesskit", "system_fonts", "default_fonts", "clipboard", "links"] }

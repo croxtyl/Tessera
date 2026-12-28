@@ -8,6 +8,7 @@ use livekit::webrtc::{
     video_source::{VideoResolution, native::NativeVideoSource},
 };
 use std::{sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}, thread, time::{Duration, Instant}};
+use tokio::{sync::oneshot, task::JoinHandle};
 
 #[cfg(not(windows))] #[path = "camera_linux.rs"] mod system;
 #[cfg(windows)] #[path = "camera_windows.rs"] mod system;
@@ -17,9 +18,23 @@ pub use system::cameras;
 pub enum Kind { Camera, Screen, /** A generated picture, for tests. */ Pattern }
 
 /// Capturing stops, and the device is released, when this is dropped.
-pub struct Capture { pub source: NativeVideoSource, stop: Arc<AtomicBool> }
+pub struct Capture { pub source: NativeVideoSource, stop: Arc<AtomicBool>, over: Option<oneshot::Receiver<String>>, watch: Option<JoinHandle<()>> }
 
-impl Drop for Capture { fn drop(&mut self) { self.stop.store(true, Ordering::Relaxed); } }
+impl Capture {
+    /// Says so if it ends by itself: the camera was pulled out, or the desktop stopped sharing.
+    pub fn when_over(&mut self, tell: impl FnOnce(String) + Send + 'static) {
+        let Some(over) = self.over.take() else { return };
+        self.watch = Some(tokio::spawn(async move { if let Ok(reason) = over.await { tell(reason); } }));
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        // Nobody needs to hear of an end that was asked for.
+        if let Some(watch) = &self.watch { watch.abort(); }
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
 
 /// Blocks until the first picture arrives, which for a shared screen includes
 /// the time the user takes to choose one. Has to be called from the async
@@ -32,6 +47,7 @@ pub fn start(kind: Kind, path: &str, wishes: &Calls) -> Result<Capture> {
     let (height, fps) = (if quality.height == 0 { 720 } else { quality.height.clamp(180, 2160) }, if quality.fps == 0 { 15 } else { quality.fps.clamp(1, 60) });
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::sync_channel(1);
+    let (end, over) = oneshot::channel();
     let mut sink = Sink { first: Some(tx), source: None, screen: kind == Kind::Screen, backdrop };
     let (flag, runtime, path) = (stop.clone(), tokio::runtime::Handle::current(), path.to_owned());
     thread::Builder::new().name("capture".into()).spawn(move || {
@@ -42,21 +58,21 @@ pub fn start(kind: Kind, path: &str, wishes: &Calls) -> Result<Capture> {
             Kind::Screen => {
                 // The capturer takes the sink with it, so keep a way to report.
                 let first = sink.first.clone();
-                if let (Err(e), Some(tx)) = (screen(sink, &path, fps, &flag), first) { let _ = tx.try_send(Err(e)); }
+                if let (Err(e), Some(tx)) = (screen(sink, &path, fps, &flag), first) { let _ = end.send(format!("{e:#}")); let _ = tx.try_send(Err(e)); }
                 return;
             }
         };
         if let Err(e) = result {
             match sink.first.take() {
                 Some(tx) => { let _ = tx.send(Err(e)); }
-                None => tracing::warn!("capture stopped: {e:#}"),
+                None => { tracing::warn!("capture stopped: {e:#}"); let _ = end.send(format!("{e:#}")); }
             }
         }
     })?;
     // From here on dropping the guard also stops a capture nobody waits for.
     let guard = Stop(Some(stop));
     let source = rx.recv_timeout(Duration::from_secs(if kind == Kind::Screen { 120 } else { 10 })).context("no picture arrived")??;
-    Ok(Capture { source, stop: guard.keep() })
+    Ok(Capture { source, stop: guard.keep(), over: Some(over), watch: None })
 }
 
 struct Stop(Option<Arc<AtomicBool>>);

@@ -73,12 +73,37 @@ fn encrypted_call() {
         // frame that was really decrypted with the exchanged key.
         wait(who, "the other caller's audio", |s| s.call.as_ref()?.people.iter().find(|p| p.user_id.starts_with(other) && p.connected && p.heard && p.speaking && !p.muted && !p.locked).map(|_| ()));
     }
+    // Both go on talking, so neither may seem to stop because of the other.
+    for _ in 0..30 {
+        std::thread::sleep(Duration::from_millis(100));
+        for who in [&alice, &bob] { assert!(who.state().call.as_ref().unwrap().people.iter().all(|p| p.speaking), "someone seems silent"); }
+    }
     bob.send(Command::Camera(true));
     alice.send(Command::ShareScreen(true));
     // The test picture is red on the left and blue on the right.
     let right = |f: &Frame| { let at = |x: u32| { let i = ((f.height / 2 * f.width + x) * 4) as usize; [f.pixels[i], f.pixels[i + 1], f.pixels[i + 2]] }; let (l, r) = (at(f.width / 8), at(f.width * 7 / 8)); l[0] > 150 && l[2] < 100 && r[2] > 100 && r[0] < 100 };
     wait(&alice, "bob's camera", |s| s.call.as_ref()?.people.iter().find(|p| p.user_id.starts_with("@bob") && p.video.as_ref().is_some_and(|f| right(f))).map(|_| ()));
     wait(&bob, "alice's screen", |s| s.call.as_ref()?.people.iter().find(|p| p.user_id.starts_with("@alice") && p.screen.as_ref().is_some_and(|f| right(f))).map(|_| ()));
+    // Bob doesn't want to see it any more: the server stops sending it, and starts again when he does.
+    let id = alice.state().me.clone();
+    let screen = |s: &State| s.call.as_ref()?.people.iter().find(|p| p.user_id.starts_with("@alice")).map(|p| (p.hidden, p.screen.as_ref().map(|f| f.serial)));
+    let hide = |on| bob.send(Command::HideScreen { user: id.user_id.clone(), device: id.device_id.clone(), on });
+    let before = wait(&bob, "the screen moving", |s| screen(s).and_then(|s| s.1).filter(|n| *n > 5));
+    hide(true);
+    wait(&bob, "the screen hidden", |s| screen(s).filter(|s| *s == (true, None)));
+    std::thread::sleep(Duration::from_secs(3));
+    hide(false);
+    let first = wait(&bob, "the screen again", |s| screen(s).and_then(|s| s.1));
+    // Pictures are counted as they arrive, and three seconds of them would be about ninety.
+    assert!(first < before + 40, "it was still sent: {before}, then {first}");
+    wait(&bob, "the screen moving again", |s| screen(s).and_then(|s| s.1).filter(|n| *n > first + 5));
+    // One she shares later is another one.
+    hide(true);
+    wait(&bob, "the screen hidden again", |s| screen(s).filter(|s| *s == (true, None)));
+    alice.send(Command::ShareScreen(false));
+    wait(&bob, "nothing left to watch", |s| screen(s).filter(|s| *s == (false, None)));
+    alice.send(Command::ShareScreen(true));
+    wait(&bob, "the new screen", |s| screen(s).filter(|s| !s.0 && s.1.is_some()));
     wait(&bob, "his own preview", |s| s.call.as_ref()?.people.iter().find(|p| p.user_id.starts_with("@bob") && p.video.is_some()).map(|_| ()));
     bob.send(Command::Camera(false));
     wait(&alice, "bob's camera off", |s| s.call.as_ref()?.people.iter().find(|p| p.user_id.starts_with("@bob") && p.video.is_none()).map(|_| ()));
@@ -462,6 +487,23 @@ fn direct_calls() {
         wait(me, "the other voice", |s| s.call.as_ref()?.people.iter().find(|p| p.user_id == *them && p.heard && p.speaking).map(|_| ()));
     }
     wait(&ben, "ann's picture", |s| picture(s, &a));
+    // A shared screen can be hidden, which leaves the camera alone. A later one is shown again.
+    let device = ann.state().me.device_id.clone();
+    let screen = |s: &State| s.call.as_ref()?.people.iter().find(|p| p.user_id == a).map(|p| (p.hidden, p.screen.is_some(), p.video.is_some()));
+    let hide = |on| ben.send(Command::HideScreen { user: a.clone(), device: device.clone(), on });
+    ann.send(Command::ShareScreen(true));
+    wait(&ben, "ann's screen", |s| screen(s).filter(|s| *s == (false, true, true)));
+    hide(true);
+    wait(&ben, "ann's screen hidden", |s| screen(s).filter(|s| *s == (true, false, true)));
+    hide(false);
+    wait(&ben, "ann's screen again", |s| screen(s).filter(|s| *s == (false, true, true)));
+    hide(true);
+    wait(&ben, "ann's screen hidden again", |s| screen(s).filter(|s| *s == (true, false, true)));
+    ann.send(Command::ShareScreen(false));
+    wait(&ben, "nothing left to watch", |s| screen(s).filter(|s| *s == (false, false, true)));
+    ann.send(Command::ShareScreen(true));
+    wait(&ben, "ann's new screen", |s| screen(s).filter(|s| *s == (false, true, true)));
+    ann.send(Command::ShareScreen(false));
     ann.send(Command::MuteMicrophone(true));
     wait(&ben, "ann muted", |s| s.call.as_ref()?.people.iter().find(|p| p.user_id == a && p.muted).map(|_| ()));
     ann.send(Command::MuteMicrophone(false));

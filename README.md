@@ -177,6 +177,12 @@ Also run the calls with a LiveKit address that starts with `wss://`, as every re
 has one; `SSL_CERT_FILE` names the certificate of your own authority. Plain `ws://` doesn't
 touch the encryption of the connection, and so once hid that no call could connect.
 
+`tests/portal.rs` shares a screen the way it works on Wayland. It brings a desktop portal of
+its own, so there is nothing to click and the real one isn't asked. It needs PipeWire,
+GStreamer with its PipeWire plugin, and Python with `dbus` and `gi`:
+
+    dbus-run-session cargo test --test portal -- --ignored
+
 `tests/element.rs` runs Tessera against the real Element desktop app, which it
 starts out of sight with a throwaway profile: messages, verification and keys,
 direct calls, group calls in both of Element Call's modes, ringing and rooms.

@@ -168,7 +168,15 @@ impl Stage {
                 ui.label(RichText::new(t("Loudness")).small().color(palette(ui.ctx()).muted));
                 if ui.add(egui::Slider::new(&mut percent, 5..=200).suffix("%")).changed() { out.push(Command::Loudness { user: caller.user_id.clone(), device: caller.device_id.clone(), percent }); }
                 if !call.direct && ui.button(if caller.silenced { t("Hear them again") } else { t("Mute for me") }).clicked() { out.push(Command::Silence { user: caller.user_id.clone(), device: caller.device_id.clone(), on: !caller.silenced }); ui.close(); }
+                if (caller.screen.is_some() || caller.hidden) && ui.button(if caller.hidden { t("Watch their screen") } else { t("Stop watching this screen") }).clicked() { out.push(Command::HideScreen { user: caller.user_id.clone(), device: caller.device_id.clone(), on: !caller.hidden }); ui.close(); }
             }); }
+            if other && (*screen || caller.hidden) {
+                let (icon, label) = if *screen { (Icon::Close, t("Stop watching this screen")) } else { (Icon::Screen, t("Watch their screen")) };
+                let size = if rect.height() < 130.0 { 26.0 } else { 34.0 };
+                let place = Rect::from_min_size(rect.right_top() + vec2(-size - 8.0, 8.0), vec2(size, size));
+                let clicked = ui.scope_builder(egui::UiBuilder::new().id_salt(("watch", key(&(caller, *screen)))).max_rect(place), |ui| round(ui, icon, label, size, false)).inner.clicked();
+                if clicked { out.push(Command::HideScreen { user: caller.user_id.clone(), device: caller.device_id.clone(), on: *screen }); }
+            }
             if caller.open { response.on_hover_text(t("Something they send isn't encrypted, although this call is. It isn't played, as somebody else could have put it there.")); }
         }
     }
@@ -225,7 +233,11 @@ fn tile(ui: &Ui, rect: Rect, caller: &Caller, screen: bool, state: &State, pics:
             ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
         }
     }
-    if let Some(emoji) = caller.reaction.as_ref().filter(|_| state.settings.calls.reactions) { badge(rect.right_top() + vec2(-edge, edge), emoji); }
+    if let Some(emoji) = caller.reaction.as_ref().filter(|_| state.settings.calls.reactions) {
+        // Beside the button for a hidden screen.
+        let aside = if caller.hidden { edge * 2.0 } else { 0.0 };
+        badge(rect.right_top() + vec2(-edge - aside, edge), emoji);
+    }
 }
 
 /// One large tile, with the others in a strip beside it.

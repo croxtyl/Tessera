@@ -509,6 +509,29 @@ fn calls_ask_for_pictures_in_the_size_they_have() {
 }
 
 #[test]
+fn shared_screens_can_be_hidden() {
+    let mut state = sample();
+    let caller = |user: &str| Caller { user_id: user.into(), device_id: "D".into(), connected: true, ..Caller::default() };
+    let picture = std::sync::Arc::new(Frame::new(1, 160, 90, vec![200; 160 * 90 * 4]));
+    state.call = Some(Call { room: "!garden".into(), connected: true, mic: true, encrypted: true, people: vec![Caller { screen: Some(picture), ..caller("@jonas:x") }, caller("@ada:x")], ..Call::default() });
+    let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
+    shot(&mut h, "screen-shared.png");
+    h.get_by_label("Stop watching this screen").click();
+    h.run_steps(2);
+    let asked = |sent: &Sent, wanted: bool| sent.borrow().iter().any(|c| matches!(c, Command::HideScreen { user, device, on } if user == "@jonas:x" && device == "D" && *on == wanted));
+    assert!(asked(&sent, true));
+
+    let jonas = &mut state.call.as_mut().unwrap().people[0];
+    (jonas.screen, jonas.hidden, jonas.reaction) = (None, true, Some("🎉".into()));
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    shot(&mut h, "screen-hidden.png");
+    assert!(h.query_by_label("Stop watching this screen").is_none());
+    h.get_by_label("Watch their screen").click();
+    h.run_steps(2);
+    assert!(asked(&sent, false));
+}
+
+#[test]
 fn small_windows_keep_the_name_of_the_room() {
     let (mut h, _) = open(sample(), egui::Theme::Dark);
     h.set_size(egui::vec2(720.0, 480.0));

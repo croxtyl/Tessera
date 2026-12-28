@@ -86,7 +86,7 @@ pub async fn reject(room: &Room, call_id: &str) -> Result<()> {
 struct Peer(PeerConnection);
 impl Drop for Peer { fn drop(&mut self) { self.0.close(); } }
 
-enum Heard { Candidate(IceCandidate), Track(MediaStreamTrack, Vec<String>), State(PeerConnectionState), Changed, Captured(bool, Result<Capture>) }
+enum Heard { Candidate(IceCandidate), Track(MediaStreamTrack, Vec<String>), State(PeerConnectionState), Changed, Captured(bool, Result<Capture>), /** The camera or the screen ended by itself, and why. */ Over(bool, String) }
 
 #[allow(clippy::too_many_arguments)]
 async fn run(client: &Client, room: &Room, line: &Line, offer: Option<Offer>, with_video: bool, input: &Input, mut settings: Settings, control: &mut mpsc::UnboundedReceiver<Control>, publish: &Publish) -> Result<Option<Offer>> {
@@ -136,7 +136,9 @@ async fn run(client: &Client, room: &Room, line: &Line, offer: Option<Offer>, wi
         let (tx, kind) = (heard.clone(), if synthetic { Kind::Pattern } else if screen { Kind::Screen } else { Kind::Camera });
         tokio::task::spawn_blocking(move || { let _ = tx.send(Heard::Captured(screen, video::start(kind, &path, &wishes))); });
     };
-    let picture = |screen: bool, capture: Capture| -> Result<(Capture, RtpSender, Running)> {
+    let picture = |screen: bool, mut capture: Capture| -> Result<(Capture, RtpSender, Running)> {
+        let tx = heard.clone();
+        capture.when_over(move |why| { let _ = tx.send(Heard::Over(screen, why)); });
         let video = runtime.pc_factory().create_video_track(if screen { "screen" } else { "camera" }, capture.source.clone());
         let sender = pc.add_track(MediaStreamTrack::Video(video.clone()), &[if screen { &screen_stream } else { &stream }])?;
         Ok((capture, sender, Running(tokio::spawn(async move { let _keep = video; std::future::pending::<()>().await }))))
@@ -182,6 +184,8 @@ async fn run(client: &Client, room: &Room, line: &Line, offer: Option<Offer>, wi
     }
 
     let media = Shared::default();
+    // Whether the user doesn't want to see the screen the other one shares now.
+    let (sizes, mut hidden) = (Sizes::default(), false);
     let (changed, mut changes) = mpsc::unbounded_channel::<()>();
     { let heard = heard.clone(); tokio::spawn(async move { while changes.recv().await.is_some() { let _ = heard.send(Heard::Changed); } }); }
     // Video by the stream it belongs to.
@@ -226,6 +230,11 @@ async fn run(client: &Client, room: &Room, line: &Line, offer: Option<Offer>, wi
                         loudness = percent.min(200);
                         if let Some(sound) = &their_sound { webrtc_sys::audio_track::ffi::set_track_volume(&sound.id(), f64::from(loudness) / 100.0); }
                     }
+                    // Without a server in between it keeps coming, but no more work goes into it.
+                    Some(Control::HideScreen { on, .. }) => {
+                        hidden = on;
+                        *sizes.lock().unwrap() = on.then(|| HashMap::from([(("other".into(), false), u32::MAX), (("other".into(), true), 0)]));
+                    }
                     Some(Control::Hand(_) | Control::Reaction(_) | Control::Shown(_) | Control::Silence { .. }) => continue,
                 }
                 if answered { say("m.call.sdp_stream_metadata_changed", json!({ STREAMS: about(&view) })).await?; }
@@ -242,13 +251,20 @@ async fn run(client: &Client, room: &Room, line: &Line, offer: Option<Offer>, wi
                     Heard::Track(MediaStreamTrack::Video(track), ids) => {
                         let id = ids.into_iter().next().unwrap_or_default();
                         let screen = streams[&id]["purpose"] == "m.screenshare";
-                        readers.insert(id.clone(), Running(tokio::spawn(read_video(track, "other".into(), screen, media.clone(), Sizes::default(), changed.clone()))));
+                        readers.insert(id.clone(), Running(tokio::spawn(read_video(track, "other".into(), screen, media.clone(), sizes.clone(), changed.clone()))));
                     }
                     Heard::Track(MediaStreamTrack::Audio(track), _) => {
                         track.set_enabled(!view.deaf);
                         if loudness != 0 { webrtc_sys::audio_track::ffi::set_track_volume(&track.id(), f64::from(loudness) / 100.0); }
                         their_sound = Some(track.clone());
                         readers.insert("sound".into(), Running(tokio::spawn(read_sound(track, "other".into(), media.clone(), changed.clone())))); }
+                    Heard::Over(screen, why) => if let Some((_, sender, _)) = pictures.remove(&screen) {
+                        pc.remove_track(sender)?;
+                        changed_tracks = true;
+                        wanted.insert(screen, false);
+                        if screen { view.sharing = false; } else { view.camera = false; }
+                        publish(Some(view.clone()), Some(why));
+                    },
                     Heard::Captured(screen, started) => {
                         // Switched off again in the meantime.
                         if !wanted[&screen] || pictures.contains_key(&screen) { continue; }
@@ -285,7 +301,7 @@ async fn run(client: &Client, room: &Room, line: &Line, offer: Option<Offer>, wi
                 if let Some((user, device)) = other.as_ref().filter(|_| answered) {
                     let shown = media.lock().unwrap().get("other").map(|m| (m.video.clone(), m.screen.clone(), m.heard, m.speaking)).unwrap_or_default();
                     let usual = streams.as_object().and_then(|s| s.values().find(|s| s["purpose"] != "m.screenshare")).cloned().unwrap_or_default();
-                    view.people.push(Caller { user_id: user.clone(), device_id: device.clone().unwrap_or_default(), connected: view.connected, muted: usual["audio_muted"] == true, video: shown.0.filter(|_| usual["video_muted"] != true), screen: shown.1, loudness, heard: shown.2, speaking: shown.3 && usual["audio_muted"] != true, ..Caller::default() });
+                    view.people.push(Caller { user_id: user.clone(), device_id: device.clone().unwrap_or_default(), connected: view.connected, muted: usual["audio_muted"] == true, video: shown.0.filter(|_| usual["video_muted"] != true), hidden: hidden && shown.1.is_some(), screen: shown.1.filter(|_| !hidden), loudness, heard: shown.2, speaking: shown.3 && usual["audio_muted"] != true, ..Caller::default() });
                 }
                 publish(Some(view.clone()), None);
                 None
@@ -345,6 +361,9 @@ async fn run(client: &Client, room: &Room, line: &Line, offer: Option<Offer>, wi
         // They stopped sharing their screen.
         if streams.as_object().is_some_and(|s| !s.values().any(|s| s["purpose"] == "m.screenshare")) && let Some(m) = media.lock().unwrap().get_mut("other") && m.screen.take().is_some() {
             readers.retain(|id, _| id == "sound" || !streams[id].is_null());
+            // The next one is shown again.
+            hidden = false;
+            *sizes.lock().unwrap() = None;
         }
         dirty = true;
     } }.await;

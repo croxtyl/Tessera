@@ -29,6 +29,8 @@ pub enum Control {
     Shown(Shown),
     /// Stops playing someone's sound here. Nobody else notices.
     Silence { user: String, device: String, on: bool },
+    /// Stops receiving the screen someone shares. Nobody else notices.
+    HideScreen { user: String, device: String, on: bool },
     /// Plays someone louder or quieter here, in percent.
     Loudness { user: String, device: String, percent: u32 },
     /// Nobody is heard here for now.
@@ -145,6 +147,8 @@ struct Engine {
     there: Option<HashSet<(String, String)>>, reacted: HashSet<String>,
     /// What the media servers were told about each picture.
     told: HashMap<TrackSid, u32>,
+    /// Shared screens the user doesn't want to see. What the same person shares later is another one.
+    hidden: HashSet<TrackSid>,
 }
 
 /// More media servers than this in one call aren't there for the call.
@@ -163,6 +167,8 @@ enum News {
     Echoed(String, String),
     Raised { membership: String, sent: Result<String, String> },
     Sending(bool, Result<(Capture, TrackSid, Running)>),
+    /// The camera or the screen ended by itself, and why.
+    Over(bool, TrackSid, String),
     Problem(String),
     /// The microphone was sent anew.
     Voice,
@@ -260,7 +266,7 @@ async fn begin(client: &Client, room: &MatrixRoom, video: bool, input: Input, se
     let reach = Reach { member_id: member_id.clone(), client: client.clone(), room: room.clone(), me: me.clone(), device: device.clone(), keys, media: Shared::default(), sizes: Sizes::default(), changed, http: web(), only_verified: settings.only_verified };
     let link = reach.connect(&own_service, own.1.as_deref(), true).await?;
     let local = link.room.local_participant();
-    let engine = Engine { reach, asked: HashSet::new(), hands: HashMap::new(), lowered: HashSet::new(), reactions: HashMap::new(), links: BTreeMap::from([(own_service.clone(), link)]), opening: HashSet::new(), failed: HashMap::new(), shown: None, silenced: HashSet::new(), deaf: false, loudness: HashMap::new(), set: HashMap::new(), raised: HashMap::new(), there: None, reacted: HashSet::new(), told: HashMap::new() };
+    let engine = Engine { reach, asked: HashSet::new(), hands: HashMap::new(), lowered: HashSet::new(), reactions: HashMap::new(), links: BTreeMap::from([(own_service.clone(), link)]), opening: HashSet::new(), failed: HashMap::new(), shown: None, silenced: HashSet::new(), deaf: false, loudness: HashMap::new(), set: HashMap::new(), raised: HashMap::new(), there: None, reacted: HashSet::new(), told: HashMap::new(), hidden: HashSet::new() };
     let outbound = OutboundKey::new(now());
     engine.use_key(&own_service, (outbound.index, outbound.key));
 
@@ -467,6 +473,7 @@ async fn run(client: Client, room: MatrixRoom, video: bool, input: Input, mut se
                 }
                 Some(Control::Shown(shown)) => { engine.shown = Some(shown); dirty = true; }
                 Some(Control::Silence { user, device, on }) => { if on { engine.silenced.insert((user, device)); } else { engine.silenced.remove(&(user, device)); } dirty = true; }
+                Some(Control::HideScreen { user, device, on }) => { engine.hide(&people, &user, &device, on); dirty = true; }
                 Some(Control::Loudness { user, device, percent }) => { engine.loudness.insert((user, device), percent.min(200)); dirty = true; }
                 Some(Control::Deafen(on)) => { (engine.deaf, view.deaf) = (on, on); dirty = true; }
                 Some(Control::Hold(_)) => {}
@@ -524,12 +531,21 @@ async fn run(client: Client, room: MatrixRoom, video: bool, input: Input, mut se
                 }
                 News::Sending(screen, started) => {
                     match started {
-                        Ok((capture, sid, preview)) => if wanted[&screen] && !sending.contains_key(&screen) { sending.insert(screen, (capture, sid, preview)); engine.use_key(&own_service, key); } else { drop((capture, preview)); withdraw(sid); },
+                        Ok((mut capture, sid, preview)) => if wanted[&screen] && !sending.contains_key(&screen) { let (tell, about) = (tell.clone(), sid.clone()); capture.when_over(move |why| { let _ = tell.send(News::Over(screen, about, why)); }); sending.insert(screen, (capture, sid, preview)); engine.use_key(&own_service, key); } else { drop((capture, preview)); withdraw(sid); },
                         Err(e) => { wanted.insert(screen, false); publish(Some(view.clone()), Some(format!("{e:#}"))); }
                     }
                     (view.camera, view.sharing) = (wanted[&false], wanted[&true]);
                     dirty = true;
                 }
+                News::Over(screen, sid, why) => if sending.get(&screen).is_some_and(|s| s.1 == sid) {
+                    sending.remove(&screen);
+                    if let Some(m) = engine.reach.media.lock().unwrap().get_mut(local.identity().as_str()) { if screen { m.screen = None } else { m.video = None } }
+                    withdraw(sid);
+                    wanted.insert(screen, false);
+                    (view.camera, view.sharing) = (wanted[&false], wanted[&true]);
+                    dirty = true;
+                    publish(Some(view.clone()), Some(why));
+                },
                 News::Voice => engine.use_key(&own_service, key),
                 News::Problem(text) => publish(Some(view.clone()), Some(text)),
             },
@@ -716,6 +732,18 @@ impl Engine {
         }
     }
 
+    /// Has the media server stop sending the screen someone shares now, or go on with it.
+    fn hide(&mut self, members: &[Member], user: &str, device: &str, on: bool) {
+        let identities: Vec<String> = members.iter().filter(|m| m.user_id == user && m.device_id == device).flat_map(Member::sfu_identities).collect();
+        for person in self.links.values().flat_map(|l| l.room.remote_participants().into_values()).filter(|p| identities.iter().any(|i| i == p.identity().as_str())) {
+            for (sid, publication) in person.track_publications().into_iter().filter(|(_, p)| p.source() == TrackSource::Screenshare) {
+                if on { self.hidden.insert(sid); }
+                // Asked for right away, as there may be no earlier picture that would give it a place in the window.
+                else if self.hidden.remove(&sid) { self.told.remove(&sid); publication.set_enabled(true); }
+            }
+        }
+    }
+
     /// Asks for pictures in the size they are drawn, and for none that are out of sight.
     fn fit(&mut self, members: &[Member]) {
         if let Some(shown) = &self.shown {
@@ -727,17 +755,23 @@ impl Engine {
         let sizes = self.reach.sizes.lock().unwrap();
         for person in self.links.values().flat_map(|l| l.room.remote_participants().into_values()) {
             let identity = person.identity().to_string();
-            for (sid, publication) in person.track_publications() {
+            let publications = person.track_publications();
+            let unseen = publications.keys().any(|sid| self.hidden.contains(sid));
+            for (sid, publication) in publications {
                 match publication.track() {
                     Some(RemoteTrack::Audio(track)) => {
-                        if track.is_enabled() == quiet.contains(&identity) { if track.is_enabled() { track.disable() } else { track.enable() } }
+                        // The sound of a screen goes away with it.
+                        let quiet = quiet.contains(&identity) || (unseen && publication.source() == TrackSource::ScreenshareAudio);
+                        if track.is_enabled() == quiet { if track.is_enabled() { track.disable() } else { track.enable() } }
                         let (id, percent) = (track.rtc_track().id(), loudness.get(&identity).copied().unwrap_or(100));
                         if self.set.get(&id).copied().unwrap_or(100) != percent && webrtc_sys::audio_track::ffi::set_track_volume(&id, f64::from(percent) / 100.0) { self.set.insert(id, percent); }
                     }
                     Some(RemoteTrack::Video(_)) => {
-                        let Some(sizes) = &*sizes else { continue };
                         let screen = publication.source() == TrackSource::Screenshare;
-                        let width = match sizes.get(&(identity.clone(), screen)) {
+                        let hidden = self.hidden.contains(&sid);
+                        if sizes.is_none() && !hidden { continue; }
+                        let width = match sizes.as_ref().and_then(|s| s.get(&(identity.clone(), screen))) {
+                            _ if hidden => 0,
                             Some(width) => *width,
                             // It gets a place once there is something to see.
                             None if self.reach.media.lock().unwrap().get(&identity).is_none_or(|m| if screen { m.screen.is_none() } else { m.video.is_none() }) => continue,
@@ -790,7 +824,6 @@ impl Engine {
             let mine = m.user_id == self.reach.me && m.device_id == self.reach.device;
             for identity in m.sfu_identities() {
                 if let Some(found) = media.get(&identity) {
-                    caller.speaking |= found.speaking;
                     caller.locked |= found.locked;
                     caller.heard |= found.heard;
                     caller.open |= !found.open.is_empty();
@@ -800,15 +833,19 @@ impl Engine {
                 for link in self.links.values() {
                     if let Some(p) = link.room.remote_participants().get(&identity.clone().into()) {
                         caller.connected = true;
+                        // Asked here, as the event about speakers only names those who just began.
+                        caller.speaking |= p.is_speaking();
                         // Some clients mute a camera instead of withdrawing it.
                         let live = |source| p.track_publications().values().any(|t| t.source() == source && !t.is_muted());
                         caller.muted = !live(TrackSource::Microphone);
                         if !live(TrackSource::Camera) { caller.video = None; }
                         if !live(TrackSource::Screenshare) { caller.screen = None; }
+                        caller.hidden |= p.track_publications().iter().any(|(sid, t)| self.hidden.contains(sid) && !t.is_muted());
                     }
                 }
             }
-            if mine { caller.connected = true; caller.muted = !mic; caller.locked = false; }
+            if caller.hidden { caller.screen = None; }
+            if mine { caller.speaking = self.links.values().any(|l| l.room.local_participant().is_speaking()); caller.connected = true; caller.muted = !mic; caller.locked = false; }
             caller
         }).collect()
     }}
@@ -893,11 +930,6 @@ impl Reach {
                         if let Some(m) = media.lock().unwrap().get_mut(participant.identity().as_str()) {
                             if publication.source() == TrackSource::Screenshare { m.screen = None } else { m.video = None }
                         }
-                    }
-                    RoomEvent::ActiveSpeakersChanged { speakers } => {
-                        let mut media = media.lock().unwrap();
-                        media.values_mut().for_each(|m| m.speaking = false);
-                        for s in speakers { media.entry(s.identity().to_string()).or_default().speaking = true; }
                     }
                     RoomEvent::E2eeStateChanged { participant, state } => {
                         use livekit::webrtc::native::frame_cryptor::EncryptionState as E;

@@ -93,6 +93,8 @@ pub enum Command {
     CallView(engine::Shown),
     /// Stops playing someone in the call, here only.
     Silence { user: String, device: String, on: bool },
+    /// Stops receiving the screen someone shares, here only.
+    HideScreen { user: String, device: String, on: bool },
     /// Plays someone in the call louder or quieter, here only. In percent.
     Loudness { user: String, device: String, percent: u32 },
     /// Hears nobody in the call for a while.
@@ -218,6 +220,7 @@ fn control(command: Command) -> Result<Control, Box<Command>> {
         Command::CallReaction(emoji) => Control::Reaction(emoji),
         Command::CallView(shown) => Control::Shown(shown),
         Command::Silence { user, device, on } => Control::Silence { user, device, on },
+        Command::HideScreen { user, device, on } => Control::HideScreen { user, device, on },
         Command::Loudness { user, device, percent } => Control::Loudness { user, device, percent },
         Command::Deafen(on) => Control::Deafen(on),
         Command::HoldCall(on) => Control::Hold(on),
@@ -1132,7 +1135,7 @@ impl Session {
                 background(shared, async move { client.account().set_display_name(Some(&name)).await?; status.update(|s| s.me.name = name); Ok(()) });
             }
             // They got here because the call only begins now.
-            command @ (Command::MuteMicrophone(_) | Command::Camera(_) | Command::ShareScreen(_) | Command::ShareFrom(_) | Command::RaiseHand(_) | Command::CallReaction(_) | Command::CallView(_) | Command::Silence { .. } | Command::Loudness { .. } | Command::Deafen(_) | Command::HoldCall(_) | Command::LeaveCall) =>
+            command @ (Command::MuteMicrophone(_) | Command::Camera(_) | Command::ShareScreen(_) | Command::ShareFrom(_) | Command::RaiseHand(_) | Command::CallReaction(_) | Command::CallView(_) | Command::Silence { .. } | Command::HideScreen { .. } | Command::Loudness { .. } | Command::Deafen(_) | Command::HoldCall(_) | Command::LeaveCall) =>
                 if let (Some(call), Ok(control)) = (&*shared.call.lock().unwrap(), control(command)) { let _ = call.send(control); },
             Command::SignIn { .. } | Command::SignInAgain(_) | Command::ClearHistory | Command::SignUp { .. } | Command::LookUp(_) | Command::Configure(_) | Command::ClearNotice | Command::ClearRaw | Command::ClearAsk | Command::Copied | Command::SignInWithBrowser { .. } | Command::SignInWithCode(_) | Command::OpenProfile(_) | Command::FetchTheme(_) | Command::ClearUpdate | Command::LinkDigits(_) | Command::CloseLink | Command::CancelSignIn | Command::SignOut | Command::ClearError => unreachable!("handled before"),
         }
