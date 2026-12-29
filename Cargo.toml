@@ -88,8 +88,11 @@ windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System
 winresource = "0.1"
 
 [dev-dependencies]
-egui_system_font_provider = "0.38"
 rqrr = "0.11"
+
+# The tests of the interface only run on Linux.
+[target.'cfg(not(windows))'.dev-dependencies]
+egui_system_font_provider = "0.38"
 egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
 
 [profile.dev]
@@ -100,7 +103,8 @@ opt-level = 1
 debug = false
 
 [profile.release]
-lto = "thin"
+# Optimizing across libraries (LTO) took longer and made the program no smaller. More codegen units make it a fifth larger.
+lto = false
 codegen-units = 1
 strip = true
 

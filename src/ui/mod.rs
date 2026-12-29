@@ -40,6 +40,8 @@ pub struct Interface {
     spelling: Spelling, book: Option<(String, Option<String>)>,
     applied: Option<crate::settings::Settings>, asked: bool,
     textures: HashMap<String, (u64, TextureHandle)>,
+    /// Pictures whose pixels aren't needed any more.
+    drawn: Vec<String>,
     /// What is being written elsewhere: by room, and by the first message of a thread.
     drafts: HashMap<String, Composer>, side_drafts: HashMap<String, Composer>,
     /// The room and the thread that the message boxes belong to.
@@ -53,18 +55,23 @@ pub struct Interface {
 }
 
 /// Pictures that are ready to draw, and the ones to ask for.
-struct Pictures<'a> { state: &'a State, textures: &'a mut HashMap<String, (u64, TextureHandle)>, wanted: Vec<(String, u32)>, /** Asks for nothing, while something out of sight is measured. */ quiet: bool, now: u64 }
+struct Pictures<'a> { state: &'a State, textures: &'a mut HashMap<String, (u64, TextureHandle)>, drawn: &'a mut Vec<String>, wanted: Vec<(String, u32)>, /** Asks for nothing, while something out of sight is measured. */ quiet: bool, now: u64 }
 
 impl Pictures<'_> {
     fn get(&mut self, ctx: &egui::Context, source: &str, size: u32) -> Option<TextureHandle> {
         let key = picture_key(source, size);
         match self.state.pictures.get(&*key) {
-            Some(Picture::Ready(frame)) => { frame.touch(self.now); Some(self.upload(ctx, &key, frame)) }
-            Some(Picture::Loading) => None,
+            Some(Picture::Ready(frame)) => { frame.touch(self.now); let texture = self.upload(ctx, &key, frame); self.drawn.push(key.into_owned()); Some(texture) }
+            // Without its texture, as in a new window, it is loaded again.
+            Some(Picture::Drawn(frame)) if let Some((_, texture)) = self.textures.get(&*key) => { frame.touch(self.now); Some(texture.clone()) }
+            Some(Picture::Loading) => self.textures.get(&*key).map(|t| t.1.clone()),
             Some(Picture::Failed(at)) if self.now.saturating_sub(*at) < RETRY_MS => None,
             _ => { if !self.quiet && !source.is_empty() && !self.wanted.iter().any(|w| w.0 == source && picture_key(&w.0, w.1) == key) { self.wanted.push((source.into(), size)); } None }
         }
     }
+
+    /// The step of an animation that is due. Drawing it is what keeps it going.
+    fn step(&mut self, ctx: &egui::Context, source: &str, step: &Moving) -> TextureHandle { step.touch(self.now); self.upload(ctx, &format!("moving:{source}"), step) }
 
     fn upload(&mut self, ctx: &egui::Context, key: &str, frame: &crate::model::Frame) -> TextureHandle {
         if let Some((serial, texture)) = self.textures.get(key) && *serial == frame.serial { return texture.clone(); }
@@ -84,6 +91,9 @@ static CLOCK_24H: AtomicBool = AtomicBool::new(true);
 
 impl Interface {
     pub fn new() -> Self { Self { homeserver: "matrix.org".into(), ..Self::default() } }
+
+    /// The pictures that were handed to the graphics card, for [`State::release`].
+    pub fn drawn(&mut self) -> Vec<String> { std::mem::take(&mut self.drawn) }
 
     /// Forgets what belonged to a window that is gone.
     pub fn new_window(&mut self) { self.textures.clear(); self.applied = None; self.stage.told = None; }
@@ -240,7 +250,8 @@ impl Interface {
         let mut textures = std::mem::take(&mut self.textures);
         // Forget what the backend has dropped, and video of finished calls.
         textures.retain(|k, _| state.pictures.contains_key(k) || ((state.call.is_some() || state.playback.is_some() || state.reading.is_some()) && k.starts_with("call:")) || k.strip_prefix("moving:").is_some_and(|k| state.moving.iter().any(|m| m.0 == k)));
-        let mut pics = Pictures { state, textures: &mut textures, wanted: Vec::new(), quiet: false, now: now_ms() };
+        let mut drawn = std::mem::take(&mut self.drawn);
+        let mut pics = Pictures { state, textures: &mut textures, drawn: &mut drawn, wanted: Vec::new(), quiet: false, now: now_ms() };
         self.turn(ui, state, out);
         for choice in picker::chosen() { match choice {
             picker::Choice::Do(command) => out.push(command),
@@ -255,7 +266,7 @@ impl Interface {
         self.stage.tell(state.call.is_some(), out);
         self.dialogs(ui, state, &mut pics, out);
         out.extend(pics.wanted.into_iter().map(|(source, size)| Command::LoadPicture { source, size }));
-        self.textures = textures;
+        (self.textures, self.drawn) = (textures, drawn);
     }
 
     fn shortcuts(&mut self, ui: &mut Ui, state: &State, out: &mut Vec<Command>) {

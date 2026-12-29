@@ -24,7 +24,7 @@ pub fn thrift() {
     }
 }
 
-/// Returns free memory to the system.
+/// Returns free memory to the system. Takes a few milliseconds, during which others may have to wait for memory.
 pub fn give_back() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe { libc::malloc_trim(0); }

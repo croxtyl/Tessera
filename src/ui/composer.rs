@@ -183,6 +183,15 @@ impl Composer {
     }
 }
 
+/// Takes a key, unless Shift is held as well: egui alone would take Shift+Enter for Enter.
+fn pressed(ui: &Ui, with: egui::Modifiers, wanted: Key) -> bool {
+    ui.input_mut(|i| {
+        let before = i.events.len();
+        i.events.retain(|e| !matches!(e, egui::Event::Key { key, pressed: true, modifiers, .. } if *key == wanted && !modifiers.shift && modifiers.matches_logically(with)));
+        i.events.len() < before
+    })
+}
+
 impl Interface {
     pub(super) fn composer(&mut self, ui: &mut Ui, thread: bool, hint: &str, state: &State, pics: &mut Pictures, out: &mut Vec<Command>) {
         let p = palette(ui.ctx());
@@ -207,7 +216,7 @@ impl Interface {
             }); }
             if let Some((start, list)) = &found {
                 c.chosen = c.chosen.min(list.len() - 1);
-                let key = |k| ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, k));
+                let key = |k| pressed(ui, egui::Modifiers::NONE, k);
                 if key(Key::ArrowDown) { c.chosen = (c.chosen + 1) % list.len(); }
                 if key(Key::ArrowUp) { c.chosen = (c.chosen + list.len() - 1) % list.len(); }
                 if key(Key::Escape) { c.dismissed = Some(c.text.clone()); }
@@ -235,9 +244,9 @@ impl Interface {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 ui.add_space(if thread { 0.0 } else { 4.0 });
-                // Taken before the editor sees it; Shift+Enter still adds a line.
+                // Taken before the editor sees it. With Shift it is left to the editor, which adds a line.
                 let enter = if state.settings.enter_sends { egui::Modifiers::NONE } else { egui::Modifiers::COMMAND };
-                let enter = focused && ui.input_mut(|i| i.consume_key(enter, Key::Enter));
+                let enter = focused && pressed(ui, enter, Key::Enter);
                 if focused && c.text.is_empty() && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowUp)) {
                     let rows = if thread { state.thread.as_ref().map(|t| &t.1.rows) } else { Some(&state.timeline.rows) };
                     let last = rows.into_iter().flatten().rev().find_map(|r| match r { Row::Message(m) if m.editable => match (&m.event_id, &m.body) { (Some(id), Body::Text { plain, .. }) => Some((id.clone(), plain.clone())), _ => None }, _ => None });
@@ -316,8 +325,15 @@ impl Interface {
                     ui.painter().circle_filled(rect.center(), 16.0, if send.hovered() || send.has_focus() { p.accent.gamma_multiply(0.85) } else { p.accent });
                     icon::paint(ui.painter(), icon::within(rect, 18.0).translate(vec2(1.0, 0.0)), Icon::Send, p.on_accent);
                     if send.on_hover_text(t("Send")).clicked() || enter {
+                        let new = c.editing.is_none();
+                        let before = out.len();
                         page = c.send(state, thread, out);
-                        if state.settings.view.newest_after_sending { ui.data_mut(|d| d.insert_temp(egui::Id::unique(("down", thread)), true)); }
+                        if new && state.settings.view.newest_after_sending && out[before..].iter().any(|o| matches!(o, Command::Send { .. } | Command::Compose { .. })) {
+                            let now = ui.input(|i| i.time);
+                            ui.data_mut(|d| { d.insert_temp(egui::Id::unique(("down", thread)), true); d.insert_temp(egui::Id::unique(("sent", thread)), now); });
+                            // Among older messages it wouldn't show up.
+                            if !thread && state.timeline.focus.is_some() { out.push(Command::OpenRoom(state.timeline.room.clone())); }
+                        }
                     }
                 } else {
                     let more = icon_button(ui, Icon::More, t("Add"), 36.0);

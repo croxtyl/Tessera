@@ -184,7 +184,7 @@ pub enum Link { Working, Show(Code), /** The other device shows two digits, whic
 pub struct Verify { pub who: String, pub stage: Stage }
 
 #[derive(Clone, Debug)]
-pub enum Picture { Loading, Ready(std::sync::Arc<Frame>), /** And when that was, as it may work later. */ Failed(u64) }
+pub enum Picture { Loading, Ready(std::sync::Arc<Frame>), /** The graphics card has it, so its pixels aren't kept here as well. */ Drawn(std::sync::Arc<Frame>), /** And when that was, as it may work later. */ Failed(u64) }
 
 /// A picture that couldn't be loaded is asked for again after this many milliseconds.
 pub const RETRY_MS: u64 = 5 * 60_000;
@@ -260,8 +260,8 @@ pub struct Hardware { pub microphones: Vec<(String, String)>, pub speakers: Vec<
 pub const LARGE: u32 = 1_000;
 pub fn picture_key(source: &str, size: u32) -> std::borrow::Cow<'_, str> { if size > LARGE { format!("large:{source}").into() } else { source.into() } }
 
-/// Several pictures shown one after the other, each for so many milliseconds.
-pub type Moving = std::sync::Arc<Vec<(u32, std::sync::Arc<Frame>)>>;
+/// The step of an animated picture that is due now. It only goes on while somebody draws it.
+pub type Moving = std::sync::Arc<Frame>;
 
 /// Someone whose encryption identity is a different one than before.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -389,11 +389,20 @@ pub struct State {
     pub history: Option<Vec<(u64, String)>>,
     /// The server wants the password again before it goes on with this session.
     pub locked: bool,
-    /// Animated pictures that were looked at lately. Some turned out not to move.
+    /// Animated pictures that are being looked at. Some turned out not to move.
     pub moving: Vec<(String, Option<Moving>)>,
 }
 
 impl State {
+    /// Lets go of the pixels of pictures that the window has handed to the graphics card.
+    pub fn release(&mut self, keys: &[String]) {
+        for key in keys { if let Some(picture) = self.pictures.get_mut(key) && let Picture::Ready(frame) = picture {
+            let left = Frame::new(frame.serial, frame.width, frame.height, Vec::new());
+            left.touch(frame.used());
+            *picture = Picture::Drawn(std::sync::Arc::new(left));
+        } }
+    }
+
     /// Nothing is sent to an encrypted room while somebody that was verified has a new identity.
     pub fn blocked(&self) -> bool { self.changed.iter().any(|c| c.verified) && self.rooms.iter().any(|r| r.id == self.timeline.room && r.encrypted) }
 

@@ -282,8 +282,10 @@ impl Interface {
                     let whole = egui::Id::unique("picture-whole");
                     let actual = ui.data(|d| d.get_temp::<bool>(whole)).unwrap_or(false);
                     let room = vec2(width, ui.ctx().content_rect().height() - 180.0);
-                    if let Some(steps) = state.moving.iter().find(|m| m.0 == media.source).and_then(|m| m.1.as_ref()) {
-                        let texture = pics.upload(ui.ctx(), &format!("moving:{}", media.source), message::step(ui.ctx(), steps));
+                    let known = state.moving.iter().find(|m| m.0 == media.source);
+                    if known.is_none() && matches!(media.mime.as_str(), "image/gif" | "image/webp" | "image/png" | "image/apng" | "") { out.push(Command::LoadMoving(media.source.clone())); }
+                    if let Some(step) = known.and_then(|m| m.1.as_ref()) {
+                        let texture = pics.step(ui.ctx(), &media.source, step);
                         ui.vertical_centered(|ui| ui.add(egui::Image::new(&texture).max_size(room)));
                     } else {
                         // The small one stands in until all of it is there.

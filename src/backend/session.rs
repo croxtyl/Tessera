@@ -93,8 +93,8 @@ async fn build(dir: &Path, homeserver: &str, store: &str, passphrase: &str) -> R
     Ok(Client::builder()
         .with_room_key_recipient_strategy(if trusted { CollectStrategy::OnlyTrustedDevices } else { CollectStrategy::default() })
         .server_name_or_homeserver_url(homeserver)
-        // By default there may be four connections per processor for each of the four databases, each with a cache of 2 MB.
-        .sqlite_store_with_config_and_cache_path(SqliteStoreConfig::new(dir.join(store)).passphrase(Some(passphrase)).pool_max_size(4).cache_size(1_000_000).journal_size_limit(4_000_000), None::<PathBuf>)
+        // By default there may be four connections per processor for each of the four databases, each with a cache of 2 MB. The system keeps the files in memory anyway.
+        .sqlite_store_with_config_and_cache_path(SqliteStoreConfig::new(dir.join(store)).passphrase(Some(passphrase)).pool_max_size(4).cache_size(500_000).journal_size_limit(4_000_000), None::<PathBuf>)
         .cross_process_store_config(alone)
         .handle_refresh_tokens()
         // Fills the search index with what was said while the app was closed.

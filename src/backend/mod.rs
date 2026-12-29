@@ -370,11 +370,16 @@ async fn outside(shared: Shared) {
     let (mut tray, mut last, mut gone) = (None::<desktop::Tray>, None, 0);
     let (mut tick, mut turn) = (tokio::time::interval(Duration::from_millis(1000)), 0u32);
     let mut looked = None::<std::time::Instant>;
+    let (mut calling, mut tidy) = (false, 30u32);
     loop {
         tick.tick().await;
         turn = turn.wrapping_add(1);
-        // Signing in and the first sync leave a lot of free memory behind; later on it is little.
-        if turn == 30 || turn % 300 == 0 { tokio::task::spawn_blocking(crate::desktop::give_back); }
+        // What was freed stays with the program unless it is asked for. Signing in and calls leave the most behind, and what
+        // a call used is only let go of a moment after its end.
+        let now = shared.state.lock().unwrap().call.is_some();
+        if calling && !now { tidy = turn.wrapping_add(5); }
+        calling = now;
+        if turn == tidy || turn % 60 == 0 { tokio::task::spawn_blocking(crate::desktop::give_back); }
         if shared.state.lock().unwrap().settings.updates && looked.is_none_or(|l| l.elapsed().as_secs() > 86_400) {
             looked = Some(std::time::Instant::now());
             let status = shared.clone();
@@ -975,12 +980,8 @@ impl Session {
             Command::LoadMoving(source) => {
                 let (client, status) = (self.client.clone(), shared.clone());
                 if shared.state.lock().unwrap().moving.iter().any(|m| m.0 == source) { return Ok(()); }
-                // They are large, so only the last few are kept.
-                shared.update(|s| { if s.moving.len() >= 8 { s.moving.remove(0); } s.moving.push((source.clone(), None)); });
-                tokio::spawn(async move { match pictures::moving(&client, &source).await {
-                    Ok(moving) => status.update(|s| if let Some(kept) = s.moving.iter_mut().find(|m| m.0 == source) { kept.1 = moving; }),
-                    Err(e) => tracing::info!("no animation: {e:#}"),
-                } });
+                shared.update(|s| { if s.moving.len() >= 16 { s.moving.remove(0); } s.moving.push((source.clone(), None)); });
+                tokio::spawn(async move { if let Err(e) = pictures::moving(&client, &status, &source).await { tracing::info!("no animation: {e:#}"); } });
             }
             Command::CreateRecoveryKey => {
                 let (client, status) = (self.client.clone(), shared.clone());

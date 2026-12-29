@@ -1,5 +1,6 @@
 //! Renders real screens without a window or a server. Set `TESSERA_SHOTS` to a
 //! folder to keep the images.
+#![cfg(not(windows))]
 use egui_kittest::{Harness, kittest::Queryable};
 use std::{cell::RefCell, rc::Rc};
 use tessera::{backend::Command, model::*, ui::{Interface, theme}};
@@ -115,6 +116,105 @@ fn enter_sends_and_clears_the_composer() {
     let sent = sent.borrow();
     let texts: Vec<_> = sent.iter().filter_map(|c| if let Command::Send { text, thread: false, reply_to: None } = c { Some(text.as_str()) } else { None }).collect();
     assert_eq!(texts, ["Hello there"], "{sent:?}");
+}
+
+#[test]
+fn shift_and_enter_begin_a_new_line() {
+    for enter_sends in [true, false] {
+        let mut state = sample();
+        state.settings.enter_sends = enter_sends;
+        let (mut h, sent) = open(state, egui::Theme::Dark);
+        write(&mut h, "one");
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
+        h.run_steps(2);
+        write(&mut h, "two @jo");
+        // Not even while something is suggested.
+        h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::Enter);
+        h.run_steps(2);
+        write(&mut h, "three");
+        assert!(!sent.borrow().iter().any(|c| matches!(c, Command::Send { .. })), "{:?}", sent.borrow());
+        shot(&mut h, "lines.png");
+        h.key_press_modifiers(if enter_sends { egui::Modifiers::NONE } else { egui::Modifiers::COMMAND }, egui::Key::Enter);
+        h.run_steps(3);
+        assert!(sent.borrow().iter().any(|c| matches!(c, Command::Send { text, .. } if text == "one\ntwo @jo\nthree")), "{:?}", sent.borrow());
+    }
+}
+
+/// Turns the wheel until the oldest messages are there.
+fn far_up(h: &mut Harness, newest: &str) {
+    h.get_by_label_contains(newest).hover();
+    for _ in 0..3 { h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, 1.0e6), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel }); h.run_steps(20); }
+    assert!(h.query_by_label_contains(newest).is_none());
+}
+
+#[test]
+fn what_was_sent_comes_into_sight() {
+    let mut state = sample();
+    state.timeline.rows = (0..300).map(|n| Row::Message(Box::new(message(n, "Ada", text(&format!("line {n}.")))))).collect();
+    let state = Rc::new(RefCell::new(state));
+    let (mut h, _) = follow(state.clone(), egui::Theme::Dark);
+    h.run_steps(4);
+    let add = |n: u64, who: &str, words: String, delivery| { let mut m = message(n, who, text(&words)); m.delivery = delivery; state.borrow_mut().timeline.rows.push(Row::Message(Box::new(m))); };
+    // What others write doesn't take the user away from what they read.
+    far_up(&mut h, "line 299.");
+    add(300, "Ada", "from Ada".into(), Delivery::Sent);
+    h.run_steps(20);
+    assert!(h.query_by_label_contains("from Ada").is_none());
+    // Something long that didn't go through the message box, like a file or a poll.
+    add(301, "Mira", format!("mine {}the end", "and a lot more\n".repeat(8)), Delivery::Sending);
+    h.run_steps(6);
+    assert!(h.query_by_label_contains("the end").is_some());
+    // From there on the view follows.
+    for n in 302..320 { add(n, "Ada", format!("later {n}."), Delivery::Sent); h.run_steps(2); }
+    assert!(h.query_by_label_contains("later 319.").is_some());
+    // Written here, and at the server before it was drawn. The answer takes longer than the way down.
+    far_up(&mut h, "later 319.");
+    write(&mut h, "quick");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(60);
+    add(320, "Mira", "quick one".into(), Delivery::Sent);
+    h.run_steps(6);
+    assert!(h.query_by_label_contains("quick one").is_some());
+    // Not for those who don't want it.
+    state.borrow_mut().settings.view.newest_after_sending = false;
+    far_up(&mut h, "quick one");
+    add(321, "Mira", "unseen".into(), Delivery::Sending);
+    h.run_steps(20);
+    assert!(h.query_by_label_contains("unseen").is_none());
+}
+
+#[test]
+fn sending_among_older_messages_leads_to_the_newest() {
+    let mut state = sample();
+    state.timeline.focus = Some("$event1".into());
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    write(&mut h, "hello");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    let sent = sent.borrow();
+    let at = |f: &dyn Fn(&Command) -> bool| sent.iter().position(f);
+    let (said, opened) = (at(&|c| matches!(c, Command::Send { .. })), at(&|c| matches!(c, Command::OpenRoom(r) if r == "!garden")));
+    assert!(said.is_some() && said < opened, "{sent:?}");
+}
+
+#[test]
+fn pictures_are_kept_by_the_graphics_card_alone() {
+    let mut state = sample();
+    state.rooms[1].avatar = Some("mxc://x/jonas".into());
+    let key = "mxc://x/jonas";
+    state.pictures.insert(key.into(), Picture::Ready(std::sync::Arc::new(Frame::new(1, 4, 4, vec![200; 64]))));
+    let state = Rc::new(RefCell::new(state));
+    let (mut h, sent) = follow(state.clone(), egui::Theme::Dark);
+    h.run_steps(3);
+    state.borrow_mut().release(&[key.to_owned(), "gone".to_owned()]);
+    assert!(matches!(&state.borrow().pictures[key], Picture::Drawn(f) if f.pixels.is_empty() && f.width == 4));
+    h.run_steps(3);
+    let asked = |sent: &Sent| sent.borrow().iter().any(|c| matches!(c, Command::LoadPicture { source, .. } if source == key));
+    assert!(!asked(&sent));
+    // A new window has none of them and asks again.
+    let (mut h, sent) = follow(state, egui::Theme::Dark);
+    h.run_steps(3);
+    assert!(asked(&sent));
 }
 
 #[test]

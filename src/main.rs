@@ -1,7 +1,7 @@
 // A console window would open next to the app.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 use std::{cell::RefCell, rc::Rc, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU64, Ordering}}, time::{Duration, Instant}};
-use tessera::{backend::{Backend, Command}, desktop, model::Ask, ui::{Interface, theme}};
+use tessera::{backend::{Backend, Command}, desktop, model::{Ask, Picture}, ui::{Interface, theme}};
 
 /// Whether nobody looks closely: the window isn't in use, and nothing in it moves.
 static CALM: AtomicBool = AtomicBool::new(false);
@@ -38,9 +38,12 @@ impl eframe::App for App {
         let news = NEWS.load(Ordering::Relaxed);
         if news != self.drawn { self.drawn = news; ui.ctx().request_repaint_after(Duration::from_millis(5)); }
         let (commands, unread) = {
-            let state = self.backend.state();
+            let mut state = self.backend.state();
             CALM.store(!focused && state.call.is_none() && state.playback.is_none() && state.recording.is_none(), Ordering::Relaxed);
-            (self.interface.borrow_mut().show(ui, &state), state.rooms.iter().filter(|r| !r.muted).map(|r| r.mentions).sum::<u64>())
+            let mut interface = self.interface.borrow_mut();
+            let commands = interface.show(ui, &state);
+            state.release(&interface.drawn());
+            (commands, state.rooms.iter().filter(|r| !r.muted).map(|r| r.mentions).sum::<u64>())
         };
         let title = if unread > 0 { format!("Tessera ({unread})") } else { "Tessera".into() };
         if title != self.title { ui.ctx().send_viewport_cmd(egui::ViewportCommand::Title(title.clone())); self.title = title; }
@@ -176,8 +179,15 @@ fn main() -> eframe::Result {
         *shown.lock().unwrap() = None;
         // Nobody looks at the pictures of a call now.
         if backend.in_call() { backend.send(Command::CallView(Default::default())); }
-        // A link that waits for the sign-in would open the window again at once.
-        backend.state().ask = None;
+        {
+            let mut state = backend.state();
+            // A link that waits for the sign-in would open the window again at once.
+            state.ask = None;
+            // They went with the window, and the next one loads what it shows.
+            state.pictures.retain(|_, p| matches!(p, Picture::Loading));
+            state.moving.clear();
+        }
+        desktop::give_back();
         // Closing the window ends the app only if the tray can't bring it back.
         let stay = !*leaving.borrow() && desktop::tray_shown() && backend.state().settings.tray;
         if !stay || !wait_in_tray(&backend) { break; }

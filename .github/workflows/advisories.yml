@@ -17,7 +17,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with: { persist-credentials: false }
-      - run: cargo install cargo-audit --locked --version 0.23.0
+      - name: Install cargo-audit
+        run: |
+          curl -sSfL -o audit.tgz https://github.com/rustsec/rustsec/releases/download/cargo-audit%2Fv0.23.0/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0.tgz
+          echo "b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59  audit.tgz" | sha256sum -c
+          tar -xzf audit.tgz -C "$HOME/.cargo/bin" --strip-components 1 --wildcards '*/cargo-audit'
+          rm audit.tgz
       # RUSTSEC-2026-0724: accessibility and file dialogs still bring in zbus 5. Another program of the same user
       # could cut them off from the session bus, which is no more than it can do anyway.
       - run: cargo audit --ignore RUSTSEC-2026-0724

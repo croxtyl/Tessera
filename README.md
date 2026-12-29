@@ -195,15 +195,22 @@ of Element whenever a step fails:
       TESSERA_TEST_HS=http://127.0.0.1:8008 \
       cargo test --test element -- --ignored --exact --nocapture messages
 
+`tests/memory.rs` tells how much memory reading many rooms and a call take. For the
+first, `mem` (password `test-pass-mem`) has to be in forty rooms or more with a history
+and pictures. `TESSERA_TEST_MOST_MB` makes it fail above that many megabytes:
+
+    TESSERA_TEST_HS=http://127.0.0.1:8008 cargo test --test memory -- --ignored --nocapture a_long_session
+
 Test sessions stay out of your keyring unless `TESSERA_TEST_KEYRING` is set.
 Setting `TESSERA_NO_KEYRING` does the same for the app itself.
 
 ## Release
 
-`.github/workflows/build.yml` tests and builds every change to `main`. A tag
-named like a version also publishes the result, with that version in the
-programs. `advisories.yml` looks every week for known vulnerabilities in the
-libraries:
+Pushing a tag named like a version starts `.github/workflows/build.yml`. It checks
+and tests first, then builds for Linux and Windows and publishes the result, with
+that version in the programs. When a test fails, nothing is built. Other pushes
+start no build, so run `cargo test` and `cargo clippy --all-targets` yourself.
+`advisories.yml` looks every week for known vulnerabilities in the libraries:
 
     git tag v1.25.32
     git push origin v1.25.32

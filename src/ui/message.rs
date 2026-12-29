@@ -46,6 +46,17 @@ pub(super) fn timeline(ui: &mut Ui, view: &Timeline, desk: &mut Desk) -> bool {
     let mut heights = heights.lock().unwrap();
     let newest = view.rows.iter().rposition(|r| matches!(r, Row::Message(_)));
     let down = egui::Id::unique(("down", desk.thread));
+    // What the user just sent comes into sight, wherever they were reading. Its height is only right once it was drawn.
+    let last = newest.and_then(|n| if let Row::Message(m) = &view.rows[n] { Some(m) } else { None });
+    let mut sent = 0u8;
+    if let Some(last) = last.filter(|_| view.focus.is_none()) {
+        let id = egui::Id::unique(("newest", &view.room, desk.thread));
+        let (known, left) = ui.data(|d| d.get_temp::<(String, u8)>(id)).unwrap_or_else(|| (last.key.clone(), 0));
+        // A quick server has it before it was ever drawn as being on its way.
+        let ours = last.delivery == Delivery::Sending || ui.data(|d| d.get_temp::<f64>(egui::Id::unique(("sent", desk.thread)))).is_some_and(|at| ui.input(|i| i.time) - at < 10.0);
+        sent = if known != last.key && last.mine && ours && settings.view.newest_after_sending { 3 } else { left };
+        ui.data_mut(|d| d.insert_temp(id, (last.key.clone(), sent.saturating_sub(1))));
+    }
     let area = ScrollArea::vertical().id_salt((&view.room, desk.thread, &view.focus)).auto_shrink(false).stick_to_bottom(view.focus.is_none()).show(ui, |ui| {
         Frame::new().inner_margin(Margin { left: 0, right: 8, top: 10, bottom: 14 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -90,9 +101,12 @@ pub(super) fn timeline(ui: &mut Ui, view: &Timeline, desk: &mut Desk) -> bool {
                 }
             }
             if again == 0 { ui.ctx().request_repaint(); }
-            if ui.data_mut(|d| d.remove_temp::<bool>(down)).is_some() { ui.scroll_to_cursor(Some(Align::BOTTOM)); }
             if view.focus.is_some() && !view.loading && !view.at_end { ui.vertical_centered(|ui| if ui.button(t("Load newer messages")).clicked() { desk.out.push(Command::LoadNewer); }); }
         });
+        // Up to the very end, as the view only follows new messages from there.
+        let end = Rect::from_min_max(egui::pos2(ui.min_rect().left(), ui.min_rect().bottom()), ui.min_rect().left_bottom());
+        if ui.data_mut(|d| d.remove_temp::<bool>(down)).is_some() { ui.scroll_to_rect(end, Some(Align::BOTTOM)); }
+        if sent > 0 { ui.scroll_to_rect_animation(end, Some(Align::BOTTOM), egui::style::ScrollAnimation::none()); ui.ctx().request_repaint(); }
     });
     let below = area.content_size.y - area.inner_rect.height() - area.state.clamped_offset().y;
     if below > 300.0 && view.focus.is_none() {
@@ -633,15 +647,6 @@ fn hold(ui: &mut Ui, media: &Media, most: egui::Vec2) {
 /// The room that a picture gets in the conversation.
 fn most(ui: &Ui, state: &State) -> egui::Vec2 { let (x, y) = if state.settings.view.large_pictures { (800.0, 600.0) } else { (420.0, 320.0) }; vec2(ui.available_width().min(x), y) }
 
-/// The step of an animation that is due now.
-pub(super) fn step<'a>(ctx: &egui::Context, steps: &'a Moving) -> &'a crate::model::Frame {
-    let total: u64 = steps.iter().map(|s| u64::from(s.0)).sum();
-    let mut at = (ctx.input(|i| i.time) * 1000.0) as u64 % total.max(1);
-    let (pause, frame) = steps.iter().find(|s| { let here = at < u64::from(s.0); if !here { at -= u64::from(s.0); } here }).unwrap_or(&steps[0]);
-    ctx.request_repaint_after(std::time::Duration::from_millis(u64::from(*pause).saturating_sub(at).max(10)));
-    frame
-}
-
 fn image(ui: &mut Ui, media: &Media, desk: &mut Desk) {
     let state = desk.pics.state;
     let most = most(ui, state);
@@ -658,7 +663,7 @@ fn image(ui: &mut Ui, media: &Media, desk: &mut Desk) {
                 let wanted = shown.hovered() || state.settings.view.play_gifs;
                 let known = state.moving.iter().find(|m| m.0 == media.source);
                 match known.and_then(|m| m.1.as_ref()).filter(|_| wanted) {
-                    Some(steps) => { let texture = desk.pics.upload(ui.ctx(), &format!("moving:{}", media.source), step(ui.ctx(), steps)); egui::Image::new(&texture).corner_radius(8).paint_at(ui, shown.rect); }
+                    Some(step) => { let texture = desk.pics.step(ui.ctx(), &media.source, step); egui::Image::new(&texture).corner_radius(8).paint_at(ui, shown.rect); }
                     None => {
                         let label = Rect::from_min_size(shown.rect.left_bottom() + vec2(8.0, -28.0), vec2(34.0, 20.0));
                         ui.painter().rect_filled(label, 5, Color32::from_black_alpha(160));
@@ -667,10 +672,7 @@ fn image(ui: &mut Ui, media: &Media, desk: &mut Desk) {
                     }
                 }
             }
-            if shown.clicked() {
-                if matches!(media.mime.as_str(), "image/gif" | "image/webp" | "image/png" | "image/apng" | "") { desk.out.push(Command::LoadMoving(media.source.clone())); }
-                *desk.dialog = Dialog::Picture(media.clone());
-            }
+            if shown.clicked() { *desk.dialog = Dialog::Picture(media.clone()); }
         }
         None if !matches!(desk.pics.state.pictures.get(source), Some(Picture::Failed(_))) && media.width > 0 => hold(ui, media, most),
         None => file(ui, media, desk.out),
