@@ -5,7 +5,19 @@ use std::path::{Path, PathBuf};
 
 const MAIN: &str = "tessera";
 
-fn home() -> Option<PathBuf> { directories::ProjectDirs::from("", "", MAIN).map(|d| d.data_dir().to_owned()) }
+/// The main folder. A copy of the app with a file `portable.txt` next to it keeps everything beside itself.
+pub fn home() -> Option<PathBuf> {
+    if let Some(here) = portable() { return Some(here.join("data").join(MAIN)); }
+    directories::ProjectDirs::from("", "", MAIN).map(|d| d.data_dir().to_owned())
+}
+
+/// The folder of the program, if it is a portable copy.
+pub fn portable() -> Option<&'static Path> {
+    static HERE: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| marked(std::env::current_exe().ok()?.parent()?));
+    HERE.as_deref()
+}
+
+fn marked(folder: &Path) -> Option<PathBuf> { folder.join("portable.txt").is_file().then(|| folder.to_owned()) }
 
 /// Names go into paths, so only plain ones will do.
 pub fn plain(name: &str) -> bool { !name.is_empty() && name.len() <= 32 && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') }
@@ -49,9 +61,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_file_makes_it_portable() {
+        let dir = std::env::temp_dir().join(format!("tessera-portable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(marked(&dir), None);
+        std::fs::write(dir.join("portable.txt"), "").unwrap();
+        assert_eq!(marked(&dir), Some(dir.clone()));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn profiles_lie_next_to_each_other() {
         assert_eq!(beside(Path::new("/home/a/.local/share/tessera"), "work").unwrap(), Path::new("/home/a/.local/share/tessera-work"));
         assert_eq!(beside(Path::new("/users/a/tessera/data"), "work").unwrap(), Path::new("/users/a/tessera-work/data"));
+        // Those of a portable copy stay inside its folder.
+        assert_eq!(beside(Path::new("/stick/app/data/tessera"), "work").unwrap(), Path::new("/stick/app/data/tessera-work"));
         assert!(plain("work_2") && !plain("../x") && !plain("") && !plain("a b"));
     }
 }

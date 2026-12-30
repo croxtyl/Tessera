@@ -114,6 +114,17 @@ fn rainbow(text: &str) -> String {
     }).collect()
 }
 
+/// The keys that do something, in groups with names.
+pub fn keys() -> [(&'static str, Vec<(&'static str, &'static str)>); 5] {
+    [
+        (t("Room List"), vec![("Ctrl + K", t("Jump to room search")), ("Alt + ↑", t("Previous conversation")), ("Alt + ↓", t("Next conversation")), ("Alt + Shift + ↑", t("Previous unread conversation")), ("Alt + Shift + ↓", t("Next unread conversation"))]),
+        (t("Room"), vec![("Ctrl + F", t("Search messages")), ("Ctrl + Shift + U", t("Upload a file")), ("Shift + Esc", t("Mark everything as read")), ("Shift", t("More buttons on the message under the pointer. Deletes without asking."))]),
+        (t("Navigation"), vec![("Ctrl + ,", t("Open user settings")), ("Ctrl + .", t("Toggle right panel")), ("Ctrl + Alt + H", t("Go to Home View")), ("Ctrl + /", t("Toggle this dialog")), ("Ctrl + Q", t("Quit"))]),
+        (t("Composer"), vec![("↑", t("Edit your last message")), ("Shift + Enter", t("New line"))]),
+        (t("Calls"), vec![("Ctrl + D", t("Toggle microphone mute")), ("Ctrl + E", t("Toggle webcam on/off")), ("Space", t("Speak while it is held"))]),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

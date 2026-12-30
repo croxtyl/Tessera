@@ -203,7 +203,7 @@ impl Interface {
         let focused = matches!(dialog, Dialog::None) && ui.memory(|m| m.has_focus(id));
         let found = piece(&c.text, c.cursor).filter(|_| focused && c.dismissed.as_ref() != Some(&c.text)).map(|(start, word)| (start, offers(state, word))).filter(|f| !f.1.is_empty());
         let mut page = None;
-        Panel::bottom(egui::Id::unique(("composer", thread))).show_separator_line(true).frame(Frame::new().inner_margin(Margin { left: 16, right: 12, top: 8, bottom: 8 })).show(ui, |ui| {
+        Panel::bottom(egui::Id::unique(("composer", thread))).show_separator_line(false).frame(Frame::new().inner_margin(Margin { left: 16, right: 16, top: 6, bottom: 12 })).show(ui, |ui| {
             if let Some(why) = &c.problem { ui.horizontal(|ui| { ui.colored_label(p.alert, why); }); }
             let context = if c.editing.is_some() { Some(t("Editing your message").to_owned()) } else { c.reply.as_ref().map(|(_, who)| tf("Replying to {}", &[who.lines().next().unwrap_or_default()])) };
             if let Some(text) = context { ui.horizontal(|ui| {
@@ -243,7 +243,13 @@ impl Interface {
             c.history = None;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
-                ui.add_space(if thread { 0.0 } else { 4.0 });
+                // Says that others could read along.
+                if state.rooms.iter().any(|r| r.id == state.timeline.room && !r.encrypted) {
+                    let (rect, open) = ui.allocate_exact_size(vec2(24.0, 36.0), Sense::hover());
+                    open.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, t("Not encrypted")));
+                    icon::paint(ui.painter(), icon::within(rect, 20.0), Icon::LockOff, p.link);
+                    open.on_hover_text(t("Not encrypted"));
+                } else { ui.add_space(4.0); }
                 // Taken before the editor sees it. With Shift it is left to the editor, which adds a line.
                 let enter = if state.settings.enter_sends { egui::Modifiers::NONE } else { egui::Modifiers::COMMAND };
                 let enter = focused && pressed(ui, enter, Key::Enter);
@@ -303,7 +309,7 @@ impl Interface {
                         None => { ui.label(t("Put the cursor on an underlined word to correct it.")); }
                     });
                 }
-                let face = icon_button(ui, Icon::Emoji, t("Emoji"), 36.0);
+                let face = icon_button(ui, Icon::Emoji, t("Emoji"), 32.0);
                 egui::Popup::menu(&face).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| if let Some(pick) = emoji::picker(ui, &state.recent_emoji, pics) {
                     let at = c.cursor.min(c.text.len());
                     match pick {
@@ -316,9 +322,16 @@ impl Interface {
                 // Whoever took over a verified person's account mustn't get to read this.
                 let blocked = state.blocked();
                 let ready = !c.text.trim().is_empty() && !blocked;
-                if icon_button(ui, Icon::Attach, t("File"), 36.0).clicked() {
+                if icon_button(ui, Icon::Attach, t("File"), 32.0).clicked() {
                     Interface::pick_files(ui.ctx(), &state.timeline.room, thread);
                 }
+                let more = icon_button(ui, Icon::More, t("Add"), 32.0);
+                egui::Popup::menu(&more).show(|ui| {
+                    if state.settings.writing.stickers && item(ui, Icon::Emoji, t("Sticker"), p.text).clicked() { ui.close(); out.push(Command::LoadStickers); *dialog = Dialog::Stickers { thread }; }
+                    if !blocked && c.editing.is_none() && item(ui, Icon::Mic, t("Record a voice message"), p.text).clicked() { ui.close(); c.history = Some(String::new()); out.push(Command::Record); }
+                    if state.settings.writing.polls && item(ui, Icon::Poll, t("Poll"), p.text).clicked() { ui.close(); *dialog = Dialog::Poll { question: String::new(), answers: vec![String::new(); 2], many: false, secret: false, thread }; }
+                    if item(ui, Icon::Location, t("Location"), p.text).clicked() { ui.close(); *dialog = Dialog::Place { at: String::new(), label: String::new(), thread }; }
+                });
                 if ready {
                     let (rect, send) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
                     send.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t("Send")));
@@ -335,14 +348,6 @@ impl Interface {
                             if !thread && state.timeline.focus.is_some() { out.push(Command::OpenRoom(state.timeline.room.clone())); }
                         }
                     }
-                } else {
-                    let more = icon_button(ui, Icon::More, t("Add"), 36.0);
-                    egui::Popup::menu(&more).show(|ui| {
-                        if state.settings.writing.stickers && item(ui, Icon::Emoji, t("Sticker"), p.text).clicked() { ui.close(); out.push(Command::LoadStickers); *dialog = Dialog::Stickers { thread }; }
-                        if !blocked && c.editing.is_none() && item(ui, Icon::Mic, t("Record a voice message"), p.text).clicked() { ui.close(); c.history = Some(String::new()); out.push(Command::Record); }
-                        if state.settings.writing.polls && item(ui, Icon::Poll, t("Poll"), p.text).clicked() { ui.close(); *dialog = Dialog::Poll { question: String::new(), answers: vec![String::new(); 2], many: false, secret: false, thread }; }
-                        if item(ui, Icon::Location, t("Location"), p.text).clicked() { ui.close(); *dialog = Dialog::Place { at: String::new(), label: String::new(), thread }; }
-                    });
                 }
                 let now = ui.min_rect().right() - edit.response.rect.left() - width;
                 if (now - tail).abs() > 0.5 { ui.data_mut(|d| d.insert_temp(tail_id, now)); ui.ctx().request_repaint(); }

@@ -6,7 +6,9 @@ chats and group calls on Linux and Windows, without a browser engine.
 ![A conversation with a picture, reactions and a reply](docs/conversation.png)
 
 Tessera is an independent Matrix client. Its interface follows Element's, so you
-will find everything where you expect it, with orange as the accent. Thanks to
+will find everything where you expect it, with orange as the accent. It also shows
+when people were last active, lets you hide a screen someone shares, and moves as
+little as possible to spare your processor. Thanks to
 open protocols you can write to and call people who use other Matrix apps,
 Element and Element Call among them. It was made with
 [Claude Code](https://claude.com/claude-code), Anthropic's coding agent.
@@ -14,6 +16,10 @@ Element and Element Call among them. It was made with
 | Group call with a shared screen | Light theme, formatting and polls |
 | --- | --- |
 | ![Group call](docs/call.png) | ![Light theme](docs/light.png) |
+
+| Unread threads of all rooms | Checking the camera before joining |
+| --- | --- |
+| ![Unread threads](docs/threads.png) | ![Before a call](docs/lobby.png) |
 
 The people and messages in the pictures are made up.
 
@@ -23,11 +29,20 @@ The people and messages in the pictures are made up.
 64-bit Intel and AMD computers (AMD64). `SHA256SUMS` lists the checksums.
 
 - **Linux**: needs glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36).
-  Unpack `tessera-<version>-linux-amd64.tar.gz` and start `./tessera`, or run
+  Unpack `tessera-<version>-linux-amd64.tar.xz` and start `./tessera`, or run
   `packaging/install.sh` in it to put it into `~/.local` with a menu entry;
   `--remove` undoes that.
-- **Windows** 10 and 11: unpack `tessera-<version>-windows-amd64.zip` and start
-  `tessera.exe`. The programs aren't signed, so SmartScreen may ask first.
+- **Windows** 10 and 11, with an installer: `tessera-<version>-windows-amd64-setup.exe`
+  installs for your user only, without administrator rights, and adds an entry to
+  the Start menu. To update, run the newer one. Uninstalling keeps your messages
+  and keys.
+- **Windows**, portable: unpack `tessera-<version>-windows-amd64-portable.zip` and
+  start `tessera.exe`. Everything stays in the folder `data` next to it, so it can
+  be on a USB stick. Whoever has that folder has your account. To update, replace
+  the other files and keep `data`. Without the file `portable.txt`, it keeps its
+  data in your user profile, as an installed Tessera does.
+
+The Windows programs aren't signed, so SmartScreen may ask first.
 
 New versions aren't installed by themselves. Tessera can look for one once a day,
 if you turn that on in the settings.
@@ -89,7 +104,7 @@ Each account has a window, keys and settings of its own. Add one under
   reached without it. The app sends no usage data. Looking for updates, which asks
   GitHub for the newest version, is off until you turn it on.
 - While you use the window, others can see that you are online, as with Element. The
-  settings under "Messages" turn that off.
+  settings under "Preferences" turn that off.
 - PDF files are drawn by a separate run of the program that is stopped when it
   takes too long. On Linux with `bubblewrap` it sees neither your home folder nor the network.
 - Photos lose the place and camera written into them before they are sent.
@@ -100,8 +115,7 @@ Each account has a window, keys and settings of its own. Add one under
 Conversations:
 
 - Looking into a public room before joining it.
-- One list of the mentions in all rooms, and one of their unread threads. Each
-  room has its own list of threads.
+- One list of the mentions in all rooms.
 - A map inside the app. Places open in the browser.
 - Sharing where you are live. A place can be sent, and live places of others are shown.
 - Seeing the formatting while you write, an experiment in Element. Tessera has Markdown.
@@ -133,7 +147,8 @@ Codes for signing in and verifying are shown for the other device to scan;
 Tessera doesn't scan them itself, just like Element on the desktop.
 
 Data is in `~/.local/share/tessera`, on Windows in `%APPDATA%\tessera\data`.
-Set `TESSERA_DATA_DIR` to use another folder.
+A file named `portable.txt` next to the program makes it use `data` beside itself
+instead, and no keyring. Set `TESSERA_DATA_DIR` to use another folder.
 
 ## Install
 
@@ -154,7 +169,9 @@ opens `matrix:` links.
 - `src/desktop`: tray, autostart and single instance, for each system.
 - `src/ui`: draws the `State`. Never waits for the network.
 - `crates/widget-host`: the window for one widget.
+- `crates/backdrop`: blurs or replaces what is behind someone in front of the camera.
 - `vendor`: other people's code with changes, see its README.
+- `assets`: fonts. `icons.py` makes the one with the icons.
 - `lang`: translations, one line per text. The English text is the key.
 
 ## Test
@@ -207,8 +224,10 @@ Setting `TESSERA_NO_KEYRING` does the same for the app itself.
 ## Release
 
 Pushing a tag named like a version starts `.github/workflows/build.yml`. It checks
-and tests first, then builds for Linux and Windows and publishes the result, with
-that version in the programs. When a test fails, nothing is built. Other pushes
+and tests first, then builds for Linux and Windows, makes the installer
+(`packaging/windows.nsi`) and tries it, and publishes the result, with
+that version in the programs. When a test fails, nothing is built. "Run workflow" on
+GitHub does the same without publishing; the packages are then on the run's page. Other pushes
 start no build, so run `cargo test` and `cargo clippy --all-targets` yourself.
 `advisories.yml` looks every week for known vulnerabilities in the libraries:
 
@@ -229,8 +248,10 @@ later version. It comes without any warranty. See [LICENSE](LICENSE).
 
 These are the terms Element Web and Element Call are offered under as well, so
 their code may be used here. Tessera takes the arrangement and measures of its
-interface from Element Web's style sheets; its program code, icons and logo are
-its own. The libraries in it, the Inter font (SIL Open Font License) and the
+interface from Element Web's and Element Call's style sheets, its icons from
+Element's design system Compound (AGPL-3.0-or-later, see `assets/icons-LICENSE.txt`),
+and some translations from Element's; its program code and logo are its own. The
+libraries in it, the Inter font (SIL Open Font License) and the
 model that finds people in a picture (MediaPipe's selfie segmenter by Google,
 Apache License 2.0), both in `assets`, have licenses of their own, which each
 download lists in `THIRD-PARTY-LICENSES.txt`. `vendor` has a changed copy of

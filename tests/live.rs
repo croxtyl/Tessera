@@ -1154,3 +1154,61 @@ fn who_is_around_verified_and_was_in_a_call() {
     no_errors(&[&ann, &ben]);
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// Threads with news are listed whatever room is open, a room can go back to the usual notifications, and the lobby shows the camera.
+#[test]
+#[ignore = "needs a homeserver"]
+fn threads_of_all_rooms_levels_and_the_lobby() {
+    let root = std::env::temp_dir().join(format!("tessera-fresh-{}", std::process::id()));
+    let (ann, ben, room) = pair(&root, true, false);
+    let (mine, other) = (say(&ann, "who waters the beans"), say(&ben, "seeds to swap"));
+    wait(&ann, "ben's message", |s| find(s, "seeds to swap").map(|_| ()));
+    // Ann is somewhere else while Ben answers.
+    ann.send(Command::CreateRoom { name: "Elsewhere".into(), topic: String::new(), encrypted: false, public: false, space: false, video: false });
+    wait(&ann, "another room", |s| (!s.timeline.room.is_empty() && s.timeline.room != room).then_some(()));
+    let answer = |to: &str, text: &str| {
+        ben.send(Command::OpenThread(to.into()));
+        wait(&ben, "the thread", |s| s.thread.as_ref().filter(|t| t.0 == to && !t.1.loading).map(|_| ()));
+        ben.send(Command::Send { text: text.into(), reply_to: None, thread: true });
+        wait(&ben, "the answer", |s| s.thread.as_ref().filter(|t| t.1.rows.iter().any(|r| matches!(r, Row::Message(m) if m.delivery == Delivery::Sent && matches!(&m.body, Body::Text { plain, .. } if plain == text)))).map(|_| ()));
+    };
+    answer(&mine, "I do");
+    answer(&mine, "every evening");
+    answer(&other, "tomatoes too");
+    let found = wait(&ann, "both threads", |s| (s.fresh_threads.len() == 2 && s.fresh_threads.iter().any(|t| t.count == 2)).then(|| s.fresh_threads.clone()));
+    let of = |id: &str| found.iter().find(|t| t.root == id).unwrap();
+    assert_eq!((of(&mine).mine, of(&mine).text.as_str(), of(&mine).room == room, of(&mine).mentions), (true, "who waters the beans", true, 0));
+    assert_eq!((of(&other).mine, of(&other).text.as_str(), of(&other).count), (false, "seeds to swap", 1));
+    assert!(of(&mine).time_ms > 0 && !of(&other).sender.is_empty());
+    assert!(ben.state().fresh_threads.is_empty(), "one's own answers aren't news");
+
+    // Reading one takes it off the list.
+    ann.send(Command::OpenRoom(room.clone()));
+    ann.send(Command::OpenThread(mine.clone()));
+    wait(&ann, "the answers", |s| s.thread.as_ref().filter(|t| t.0 == mine && t.1.rows.iter().any(|r| matches!(r, Row::Message(m) if matches!(&m.body, Body::Text { plain, .. } if plain == "every evening")))).map(|_| ()));
+    ann.send(Command::MarkRead { thread: true });
+    wait(&ann, "one thread left", |s| (s.fresh_threads.len() == 1 && s.fresh_threads[0].root == other).then_some(()));
+
+    for level in [Some(Notify::Nothing), Some(Notify::Mentions), None] {
+        ann.send(Command::SetNotify { room: room.clone(), level });
+        wait(&ann, "the level", |s| s.rooms.iter().any(|r| r.id == room && r.notify == level && r.muted == (level == Some(Notify::Nothing))).then_some(()));
+        // It has to outlast what comes back from the server.
+        std::thread::sleep(Duration::from_secs(2));
+        assert!(ann.state().rooms.iter().any(|r| r.id == room && r.notify == level), "{level:?}");
+    }
+
+    ann.send(Command::Preview(true));
+    wait(&ann, "the camera", |s| matches!(s.preview, Preview::Seen(_)).then_some(()));
+    ann.send(Command::Preview(false));
+    wait(&ann, "no camera", |s| matches!(s.preview, Preview::Off).then_some(()));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(matches!(ann.state().preview, Preview::Off));
+    no_errors(&[&ann, &ben]);
+
+    // It is all known again after a new start.
+    drop(ann);
+    std::thread::sleep(Duration::from_secs(1));
+    let ann = start(&root.join("a"));
+    wait(&ann, "the thread after a new start", |s| (s.fresh_threads.len() == 1 && s.fresh_threads[0].root == other).then_some(()));
+    let _ = std::fs::remove_dir_all(root);
+}

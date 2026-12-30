@@ -109,7 +109,7 @@ fn wait_in_tray(backend: &Backend) -> bool {
             Some(_) => return true,
             // Turned off, or its place is gone: nothing else could bring the window back.
             None if !desktop::tray_shown() => return true,
-            None => std::thread::park_timeout(Duration::from_secs(1)),
+            None => std::thread::park_timeout(Duration::from_secs(60)),
         }
     }
 }
@@ -178,6 +178,7 @@ fn main() -> eframe::Result {
         minimized = false;
         *shown.lock().unwrap() = None;
         // Nobody looks at the pictures of a call now.
+        backend.send(Command::Preview(false));
         if backend.in_call() { backend.send(Command::CallView(Default::default())); }
         {
             let mut state = backend.state();

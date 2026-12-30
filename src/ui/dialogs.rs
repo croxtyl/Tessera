@@ -9,6 +9,7 @@ pub(super) enum Dialog {
     NewRoom { name: String, topic: String, encrypted: bool, public: bool, space: bool, video: bool },
     Direct(String), Join(String),
     Invite { room: String, who: String },
+    /** Finds conversations and people. */ Spotlight { text: String, /** The row that Enter opens. */ at: usize },
     Settings, Room, Help, Directory { query: String, server: String }, Space(String), Date(String), Leave(String),
     Delete { event_id: String, thread: bool },
     Person(String), Role { user: String, value: i64, own: bool }, Kick { user: String, reason: String, ban: bool }, Sweep(String),
@@ -23,11 +24,13 @@ pub(super) enum Dialog {
 }
 
 impl Dialog {
+    pub fn spotlight() -> Self { Self::Spotlight { text: String::new(), at: 0 } }
+
     pub fn tools() -> Self { Self::Tools { kind: String::new(), key: String::new(), content: "{}".into(), state: false } }
 
     pub fn upload(paths: Vec<PathBuf>, thread: bool) -> Self { Self::Upload { paths, caption: String::new(), thread, new: true } }
 
-    fn width(&self) -> f32 { match self { Self::Settings | Self::Room => 920.0, Self::Picture(_) => 900.0, Self::Tools { .. } | Self::Help => 560.0, _ => 440.0 } }
+    fn width(&self) -> f32 { match self { Self::Settings | Self::Room => 920.0, Self::Picture(_) => 900.0, Self::Spotlight { .. } => 640.0, Self::Tools { .. } | Self::Help => 560.0, _ => 440.0 } }
 }
 
 /// People whose name or address matches; returns the one that was picked.
@@ -78,7 +81,7 @@ impl Interface {
         if state.locked { return self.sign_in_again(ui, state, out); }
         if verification(ui, state, out) { return; }
         if let Some(versions) = &state.history { return history(ui, versions, out); }
-        call::ringing(ui, state, out);
+        call::ringing(ui, state, pics, out);
         if let Some(ask) = &state.widget_ask { return widget_ask(ui, ask, out); }
         if let Some((title, text)) = &state.raw { return raw(ui, title, text, out); }
         if let Some(open) = &state.reading { return reading(ui, open, pics, out); }
@@ -89,6 +92,7 @@ impl Interface {
         let width = dialog.width().min(ui.ctx().content_rect().width() - 60.0);
         let modal = modal(ui, "dialog").show(ui.ctx(), |ui| {
             ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 10.0;
             let mut closer = true;
             let corner = egui::pos2(ui.max_rect().right() - 32.0, ui.max_rect().top());
             match &mut dialog {
@@ -123,9 +127,9 @@ impl Interface {
                     ui.heading(if *space { t("New space") } else { t("New room") });
                     entry(ui, t("Name"), name);
                     entry(ui, t("What's it about? (optional)"), topic);
-                    if !*space { ui.checkbox(encrypted, t("End-to-end encrypted (can't be turned off later)")); }
-                    if !*space { ui.checkbox(video, t("Video room, all about its call")); }
-                    ui.checkbox(public, t("Anyone can find and join"));
+                    if !*space { switch(ui, encrypted, t("End-to-end encrypted (can't be turned off later)"), ""); }
+                    if !*space { switch(ui, video, t("Video room, all about its call"), ""); }
+                    switch(ui, public, t("Anyone can find and join"), "");
                     if ui.add_enabled_ui(!name.trim().is_empty(), |ui| primary(ui, t("Create"), 120.0)).inner {
                         out.push(Command::CreateRoom { name: name.trim().into(), topic: topic.trim().into(), encrypted: *encrypted, public: *public, space: *space, video: *video });
                         done = true;
@@ -137,7 +141,7 @@ impl Interface {
                     entry(ui, t("On another server (optional)"), server);
                     if primary(ui, t("Search"), 120.0) { out.push(Command::Browse { query: query.trim().into(), server: server.trim().into() }); }
                     let mut settings = state.settings.clone();
-                    if ui.checkbox(&mut settings.nsfw, t("Also show rooms that are only for adults")).changed() { out.push(Command::Configure(settings)); out.push(Command::Browse { query: query.trim().into(), server: server.trim().into() }); }
+                    if switch(ui, &mut settings.nsfw, t("Also show rooms that are only for adults"), "").changed() { out.push(Command::Configure(settings)); out.push(Command::Browse { query: query.trim().into(), server: server.trim().into() }); }
                     if listed(ui, &state.directory, out) { done = true; }
                 }
                 Dialog::Space(id) => {
@@ -197,29 +201,10 @@ impl Interface {
                     if ui.button(RichText::new(t("Delete")).color(p.alert)).clicked() { out.push(Command::Delete { event_id: event_id.clone(), thread: *thread }); done = true; }
                 }
                 Dialog::Person(id) => {
-                    let found = state.members.iter().chain(&state.people_found).find(|m| m.user_id == *id).cloned().unwrap_or_else(|| MemberRow { user_id: id.clone(), name: id.clone(), ..MemberRow::default() });
-                    ui.horizontal(|ui| {
-                        let face = avatar(ui, id, &found.name, found.avatar.as_deref(), 56.0, pics);
-                        if let Some(presence) = state.presence.get(id) { dot(ui, face.rect, presence, ui.visuals().window_fill); }
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| { ui.heading(&found.name); if state.trusted.contains(id) { trusted(ui, 18.0); } });
-                            ui.add(egui::Label::new(RichText::new(id.as_str()).color(p.muted)).selectable(true));
-                            let state = state.presence.get(id).map_or(String::new(), |p| format!("{}  {}", around(p), p.said));
-                            ui.label(RichText::new(format!("{}  {state}", side::role(found.power))).small().color(p.muted));
-                        });
-                    });
-                    // Asked once each time this opens.
-                    let asked = egui::Id::unique("zone-asked");
-                    if ui.data(|d| d.get_temp::<String>(asked)).as_ref() != Some(id) { ui.data_mut(|d| d.insert_temp(asked, id.clone())); out.push(Command::AskZone(id.clone())); }
-                    if let Some(zone) = state.zones.get(id).and_then(|z| z.parse::<chrono_tz::Tz>().ok()) {
-                        let there = chrono::Utc::now().with_timezone(&zone);
-                        ui.label(RichText::new(tf("Local time: {}", &[&there.format(if state.settings.clock_24h { "%H:%M" } else { "%I:%M %p" }).to_string()])).small().color(p.muted)).on_hover_text(zone.name());
-                    }
-                    ui.separator();
-                    self.person_actions(ui, &found, state, out);
-                    let shared: Vec<_> = state.rooms.iter().filter(|r| r.direct && r.name == found.name).collect();
-                    for r in shared { if ui.button(tf("Open chat: {}", &[&r.name])).clicked() { out.push(Command::OpenRoom(r.id.clone())); done = true; } }
+                    ui.set_max_height(ui.ctx().content_rect().height() - 120.0);
+                    ScrollArea::vertical().show(ui, |ui| done |= self.person(ui, id, state, pics, out));
                 }
+                Dialog::Spotlight { text, at } => { closer = false; done = self.spotlight(ui, text, at, state, pics, out); }
                 Dialog::Role { user, value, own } => {
                     ui.heading(t("Change this role?"));
                     let name = side::role(*value);
@@ -246,7 +231,7 @@ impl Interface {
                 Dialog::Forward { event_id, search, sent } => {
                     ui.heading(t("Forward to"));
                     entry(ui, t("Find a conversation"), search);
-                    ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| for r in visible(state, None, search, Filter::All).into_iter().filter(|r| r.membership == Membership::Joined).take(40) {
+                    ScrollArea::vertical().max_height(300.0).auto_shrink([false, true]).show(ui, |ui| for r in visible(state, None, Filter::All).into_iter().filter(|r| r.membership == Membership::Joined && r.name.to_lowercase().contains(&search.trim().to_lowercase())).take(40) {
                         let had = sent.contains(&r.id);
                         ui.horizontal(|ui| {
                             avatar(ui, &r.id, &r.name, state.face(r), 28.0, pics);
@@ -332,8 +317,8 @@ impl Interface {
                     }); }
                     if let Some(i) = gone { answers.remove(i); }
                     if count < 20 && ui.button(t("Add an answer")).clicked() { answers.push(String::new()); }
-                    ui.checkbox(many, t("Allow several answers"));
-                    ui.checkbox(secret, t("Hide results until the poll ends"));
+                    switch(ui, many, t("Allow several answers"), "");
+                    switch(ui, secret, t("Hide results until the poll ends"), "");
                     let filled: Vec<String> = answers.iter().map(|a| a.trim().to_owned()).filter(|a| !a.is_empty()).collect();
                     if ui.add_enabled_ui(!question.trim().is_empty() && filled.len() >= 2, |ui| primary(ui, t("Start poll"), 120.0)).inner {
                         out.push(Command::Compose { action: compose::Action::Poll { question: question.trim().into(), max: if *many { filled.len() as u32 } else { 1 }, answers: filled, secret: *secret }, reply_to: None, thread: *thread });
@@ -367,7 +352,7 @@ impl Interface {
                     ui.heading(t("Export conversation"));
                     ui.label(t("The file won't be encrypted, so keep it somewhere safe."));
                     for (value, name) in [(Format::Html, t("Web page")), (Format::Text, t("Plain text")), (Format::Json, "JSON")] { ui.radio_value(format, value, name); }
-                    ui.checkbox(media, t("Include pictures and files"));
+                    switch(ui, media, t("Include pictures and files"), "");
                     if primary(ui, t("Choose where to save"), 180.0) {
                         let end = match format { Format::Html => "html", Format::Text => "txt", Format::Json => "json" };
                         let (room, format, media) = (room.clone(), *format, *media);
@@ -378,10 +363,8 @@ impl Interface {
                 Dialog::Help => {
                     ui.heading(t("Commands and shortcuts"));
                     ScrollArea::vertical().max_height(480.0).show(ui, |ui| {
-                        egui::Grid::new("shortcuts").num_columns(2).spacing([18.0, 4.0]).show(ui, |ui| {
-                            for (keys, what) in [("Ctrl+K", t("Find a conversation")), ("Ctrl+F", t("Search messages")), ("Ctrl+,", t("Settings")), ("Ctrl+/", t("Commands and shortcuts")), ("Alt+↑ / Alt+↓", t("Previous or next conversation")), ("Alt+Shift+↑ / Alt+Shift+↓", t("Previous or next unread conversation")), ("Shift+Esc", t("Mark everything as read")), ("Shift", t("More buttons on the message under the pointer. Deletes without asking.")), ("Ctrl+Alt+H", t("Home")), ("Ctrl+.", t("Room info")), ("Ctrl+Shift+U", t("Send files")), ("Ctrl+D", t("Mute or unmute in a call")), ("Ctrl+E", t("Camera on or off in a call")), ("Ctrl+Q", t("Quit")), ("↑", t("Edit your last message")), ("Shift+Enter", t("New line"))] {
-                                ui.label(RichText::new(keys).monospace()); ui.label(what); ui.end_row();
-                            }
+                        egui::Grid::new("shortcuts").num_columns(2).spacing([18.0, 6.0]).show(ui, |ui| {
+                            for (_, keys) in slash::keys() { for (keys, what) in keys { ui.label(RichText::new(keys).monospace()); ui.label(what); ui.end_row(); } }
                             for (name, takes, what) in slash::COMMANDS { ui.label(RichText::new(format!("/{name} {}", t(takes))).monospace()); ui.label(t(what)); ui.end_row(); }
                         });
                     });
@@ -392,7 +375,7 @@ impl Interface {
                     ui.separator();
                     ui.strong(t("Send a custom event"));
                     entry(ui, t("Event type"), kind);
-                    ui.checkbox(as_state, t("Room state"));
+                    switch(ui, as_state, t("Room state"), "");
                     if *as_state { entry(ui, t("State key"), key); }
                     ui.add(TextEdit::multiline(content).code_editor().desired_rows(8).desired_width(f32::INFINITY));
                     let valid = serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(content).is_ok();
@@ -402,13 +385,100 @@ impl Interface {
             }
             if closer {
                 let mut top = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(corner, vec2(32.0, 32.0))));
-                if icon_button(&mut top, Icon::Close, t("Close"), 32.0).clicked() { done = true; }
+                if side::shut(&mut top, Icon::Close, t("Close")) { done = true; }
             }
         });
         // Something inside may have opened another one.
         if matches!(self.dialog, Dialog::None) && !done && !modal.should_close() { self.dialog = dialog; }
         else if matches!(dialog, Dialog::Settings) { self.preferences.forget(); }
         let _ = account::RULES;
+    }
+}
+
+/// Where a row of the search leads.
+enum Way<'a> { Room(&'a RoomRow), Person(&'a MemberRow), Public, People, Join, New }
+
+impl Interface {
+    /// Finds conversations and people by name. The keyboard is enough for all of it. Returns whether something was chosen.
+    fn spotlight(&mut self, ui: &mut Ui, text: &mut String, at: &mut usize, state: &State, pics: &mut Pictures, out: &mut Vec<Command>) -> bool {
+        let p = palette(ui.ctx());
+        // Taken before the field sees them.
+        let step = ui.input_mut(|i| i32::from(i.consume_key(egui::Modifiers::NONE, Key::ArrowDown)) - i32::from(i.consume_key(egui::Modifiers::NONE, Key::ArrowUp)));
+        let id = egui::Id::unique("spotlight");
+        let field = ui.horizontal(|ui| {
+            let (spot, _) = ui.allocate_exact_size(vec2(28.0, 36.0), Sense::hover());
+            icon::paint(ui.painter(), icon::within(spot, 24.0), Icon::Search, p.muted);
+            ui.add(TextEdit::singleline(text).id(id).hint_text(t("Search")).font(FontId::proportional(17.0)).align(Align2::LEFT_CENTER).min_size(vec2(0.0, 36.0)).frame(Frame::new()).desired_width(f32::INFINITY))
+        }).inner;
+        let enter = ui.input(|i| i.key_pressed(Key::Enter));
+        if !field.has_focus() { field.request_focus(); }
+        let wanted = text.trim().to_lowercase();
+        if field.changed() { *at = 0; if wanted.chars().count() > 1 { out.push(Command::FindPeople(text.trim().into())); } }
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
+        ui.painter().hline(rect.x_range().expand(28.0), rect.center().y, Stroke::new(1.0, p.line));
+
+        let mut groups: Vec<(&str, Vec<Way>)> = Vec::new();
+        if wanted.is_empty() {
+            let mut recent: Vec<&RoomRow> = state.rooms.iter().filter(|r| !r.is_space && r.membership == Membership::Joined).collect();
+            recent.truncate(10);
+            groups.push((t("Recent"), recent.into_iter().map(Way::Room).collect()));
+        } else {
+            let found: Vec<&RoomRow> = state.rooms.iter().filter(|r| r.name.to_lowercase().contains(&wanted) || r.id.to_lowercase() == wanted).collect();
+            let pick = |test: &dyn Fn(&RoomRow) -> bool| found.iter().filter(|r| test(r)).take(12).map(|r| Way::Room(r)).collect::<Vec<_>>();
+            groups.push((t("Rooms"), pick(&|r| !r.direct && !r.is_space)));
+            let mut people = pick(&|r| r.direct);
+            if wanted.chars().count() > 1 { people.extend(state.people_found.iter().filter(|m| !state.rooms.iter().any(|r| r.direct && r.partner.as_ref() == Some(&m.user_id))).take(8).map(Way::Person)); }
+            groups.push((t("People"), people));
+            groups.push((t("Spaces"), pick(&|r| r.is_space)));
+            let mut ways = vec![Way::Public, Way::People];
+            if text.trim().starts_with(['#', '!']) { ways.insert(0, Way::Join); }
+            groups.push((t("Use what you typed to search"), ways));
+        }
+        groups.push((t("Other options"), vec![Way::New]));
+        let count: usize = groups.iter().map(|g| g.1.len()).sum();
+        *at = (*at as i32 + step).clamp(0, count.max(1) as i32 - 1) as usize;
+        let mut chosen = None;
+        let tall = (ui.ctx().content_rect().height() - 260.0).clamp(160.0, 460.0);
+        ScrollArea::vertical().max_height(tall).auto_shrink([false, true]).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let mut i = 0;
+            for (title, ways) in groups.iter().filter(|g| !g.1.is_empty()) {
+                ui.add_space(10.0);
+                ui.label(RichText::new(*title).small().color(p.muted).family(theme::bold_family()));
+                for way in ways {
+                    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
+                    if i == *at && step != 0 { response.scroll_to_me(None); }
+                    let (label, more) = match way { Way::Room(r) => (r.name.clone(), if r.unread > 0 { r.unread.to_string() } else { String::new() }), Way::Person(m) => (m.name.clone(), m.user_id.clone()), Way::Public => (t("Public rooms").into(), String::new()), Way::People => (t("People").into(), String::new()), Way::Join => (tf("Join {}", &[text.trim()]), String::new()), Way::New => (t("Create new room").into(), String::new()) };
+                    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, i == *at, &label));
+                    if i == *at || response.hovered() { ui.painter().rect_filled(rect, 8, if i == *at { p.raised } else { p.hover }); }
+                    let face = Rect::from_center_size(rect.left_center() + vec2(22.0, 0.0), vec2(24.0, 24.0));
+                    match way {
+                        Way::Room(r) => paint_face(ui, face, if r.is_space { 6.0 } else { 12.0 }, &r.id, &r.name, state.face(r), pics),
+                        Way::Person(m) => paint_avatar(ui, face, &m.user_id, &m.name, m.avatar.as_deref(), pics),
+                        Way::Public => icon::paint(ui.painter(), face, Icon::Explore, p.muted),
+                        Way::People => icon::paint(ui.painter(), face, Icon::PersonAdd, p.muted),
+                        Way::Join => icon::paint(ui.painter(), face, Icon::Right, p.muted),
+                        Way::New => icon::paint(ui.painter(), face, Icon::Plus, p.muted),
+                    }
+                    let wide = line(ui, rect.left_center() + vec2(46.0, 0.0), rect.width() - 110.0, &bidi::line(&label), FontId::new(15.0, theme::medium_family()), p.text);
+                    if !more.is_empty() { line(ui, rect.left_center() + vec2(54.0 + wide, 0.0), rect.width() - wide - 110.0, &more, FontId::proportional(13.0), p.muted); }
+                    if i == *at { ui.painter().text(rect.right_center() - vec2(12.0, 0.0), Align2::RIGHT_CENTER, "↵", FontId::proportional(14.0), p.muted); }
+                    if response.clicked() || (i == *at && enter) { chosen = Some(way); }
+                    i += 1;
+                }
+            }
+        });
+        let Some(way) = chosen else { return false };
+        match way {
+            Way::Room(r) if r.is_space => self.list.space = Some(r.id.clone()),
+            Way::Room(r) => self.open(r.id.clone(), out),
+            Way::Person(m) => out.push(Command::StartDirect(m.user_id.clone())),
+            Way::Public => { self.dialog = Dialog::Directory { query: text.trim().into(), server: String::new() }; out.push(Command::Browse { query: text.trim().into(), server: String::new() }); }
+            Way::People => self.dialog = Dialog::Direct(text.trim().into()),
+            Way::Join => self.dialog = Dialog::Join(text.trim().into()),
+            Way::New => self.dialog = Dialog::NewRoom { name: text.trim().into(), topic: String::new(), encrypted: true, public: false, space: false, video: false },
+        }
+        true
     }
 }
 

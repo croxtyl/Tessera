@@ -1,13 +1,15 @@
 //! Blurs or replaces what is behind someone in front of the camera. All of it happens on this computer.
 //! Google's selfie segmentation model says which parts of a picture belong to a person. It only needs a dozen
 //! simple steps, so it runs here without a library for such models.
+//!
+//! This is a crate of its own because it computes a lot for each picture: it is optimized for speed, the app for size.
 use anyhow::{Context, Result, bail};
 
 /// The model looks at pictures of this size.
 const SIDE: usize = 256;
 
 /// Google's MediaPipe selfie segmenter, version of 2023. Apache License 2.0.
-static MODEL: &[u8] = include_bytes!("../../assets/selfie_segmenter.tflite");
+static MODEL: &[u8] = include_bytes!("../../../assets/selfie_segmenter.tflite");
 
 /// Reads the model's file, which is a FlatBuffer: tables that point at their fields.
 struct File<'a>(&'a [u8]);
@@ -206,10 +208,10 @@ type Fitted = ((usize, usize), [Vec<u8>; 3]);
 pub struct Backdrop { net: Net, behind: Behind, /** The picture that fits the size in use, as brightness and colours. */ ready: Option<Fitted>, /** From the last picture, which keeps the edge from flickering. */ mask: Vec<f32> }
 
 impl Backdrop {
-    /// `choice` is one of the settings: nothing, `blur` or a picture's path.
-    pub fn new(choice: &str) -> Result<Option<Self>> {
+    /// `choice` is one of the settings: nothing, `blur` or a picture's path, which `open` reads.
+    pub fn new(choice: &str, open: impl FnOnce(&str) -> Result<image::DynamicImage>) -> Result<Option<Self>> {
         if choice.is_empty() { return Ok(None); }
-        let behind = if choice == "blur" { Behind::Blur } else { Behind::Picture(crate::media::open_picture(choice).context("the background picture can't be used")?.into_rgb8()) };
+        let behind = if choice == "blur" { Behind::Blur } else { Behind::Picture(open(choice).context("the background picture can't be used")?.into_rgb8()) };
         Ok(Some(Self { net: Net::read(MODEL)?, behind, ready: None, mask: Vec::new() }))
     }
 
@@ -309,7 +311,7 @@ mod tests {
             parts.iter().rev().find(|(p, _)| ((x - p[0]) / p[2]).powi(2) + ((y - p[1]) / p[3]).powi(2) < 1.0).map_or([0.3 + y / 1024.0, 0.4 + x / 1024.0, 0.5 + y / 2048.0], |p| p.1)
         }).collect();
         let mask = net.run(picture);
-        let expected: Vec<f32> = include_str!("../../tests/data/backdrop.txt").split_whitespace().map(|n| n.parse().unwrap()).collect();
+        let expected: Vec<f32> = include_str!("../../../tests/data/backdrop.txt").split_whitespace().map(|n| n.parse().unwrap()).collect();
         for (i, wanted) in expected.iter().enumerate() {
             let (y, x) = (i / 16 * 16 + 8, i % 16 * 16 + 8);
             assert!((mask[y * SIDE + x] - wanted).abs() < 0.01, "{x},{y}: {} instead of {wanted}", mask[y * SIDE + x]);

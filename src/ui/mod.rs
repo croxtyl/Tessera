@@ -5,15 +5,20 @@ mod composer;
 mod dialogs;
 mod effects;
 pub mod emoji;
+mod header;
 mod icon;
 pub mod maths;
 mod message;
+mod notes;
+mod parts;
 mod picker;
 mod preferences;
 pub mod rich;
 mod room;
+mod rooms;
 mod side;
 pub mod theme;
+mod threads;
 
 use crate::{backend::Command, i18n::{self, t, tf}, links, model::*, settings::Look, spelling::Spelling};
 use chrono::{Local, TimeZone};
@@ -21,18 +26,21 @@ use composer::Composer;
 use dialogs::Dialog;
 use icon::Icon;
 use message::{Desk, message, timeline};
+use parts::*;
+use rooms::{Filter, visible};
 use side::Side;
 use std::{collections::HashMap, sync::atomic::{AtomicBool, Ordering}};
 use egui::{class::HasClasses, TextureHandle, TextureOptions, Align, Align2, CentralPanel, Color32, CornerRadius, FontId, Frame, Key, Layout, Margin, Panel, Rect, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui, vec2};
 use theme::palette;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-enum Filter { #[default] All, Unread, People, Rooms, Favourites, Invites }
-
 #[derive(Default)]
 pub struct Interface {
     homeserver: String, user: String, password: String, token: String, registering: bool,
-    space: Option<String>, search: String, filter: Filter,
+    list: rooms::List, lobby: Option<call::Lobby>,
+    /// The camera and background that the lobby shows, once the backend was told.
+    watching: Option<(String, String)>, seen: bool,
+    /// Threads the user has nothing to do with are listed.
+    others: bool,
     main: Composer, thread: Composer,
     read: [Option<(String, String)>; 2],
     side: Side, dialog: Dialog, looking: side::Looking,
@@ -96,7 +104,7 @@ impl Interface {
     pub fn drawn(&mut self) -> Vec<String> { std::mem::take(&mut self.drawn) }
 
     /// Forgets what belonged to a window that is gone.
-    pub fn new_window(&mut self) { self.textures.clear(); self.applied = None; self.stage.told = None; }
+    pub fn new_window(&mut self) { self.textures.clear(); self.applied = None; self.stage.told = None; self.watching = None; }
 
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> Vec<Command> {
         let mut out = Vec::new();
@@ -153,7 +161,9 @@ impl Interface {
     }
 
     fn open(&mut self, room: String, out: &mut Vec<Command>) {
-        if matches!(self.side, Side::Pinned | Side::Threads | Side::Search) { self.side = Side::None; }
+        if !matches!(self.side, Side::Info | Side::Members) { self.side = Side::None; }
+        self.looking.open = false;
+        self.lobby = None;
         out.push(Command::OpenRoom(room));
     }
 
@@ -249,7 +259,7 @@ impl Interface {
         self.password.clear();
         let mut textures = std::mem::take(&mut self.textures);
         // Forget what the backend has dropped, and video of finished calls.
-        textures.retain(|k, _| state.pictures.contains_key(k) || ((state.call.is_some() || state.playback.is_some() || state.reading.is_some()) && k.starts_with("call:")) || k.strip_prefix("moving:").is_some_and(|k| state.moving.iter().any(|m| m.0 == k)));
+        textures.retain(|k, _| state.pictures.contains_key(k) || (k == "call:preview" && matches!(state.preview, Preview::Seen(_))) || ((state.call.is_some() || state.playback.is_some() || state.reading.is_some()) && k.starts_with("call:")) || k.strip_prefix("moving:").is_some_and(|k| state.moving.iter().any(|m| m.0 == k)));
         let mut drawn = std::mem::take(&mut self.drawn);
         let mut pics = Pictures { state, textures: &mut textures, drawn: &mut drawn, wanted: Vec::new(), quiet: false, now: now_ms() };
         self.turn(ui, state, out);
@@ -262,7 +272,17 @@ impl Interface {
         self.shortcuts(ui, state, out);
         if let Some(text) = &state.copy { ui.ctx().copy_text(text.clone()); out.push(Command::Copied); }
         if let Some(Ask::Link(link)) = &state.ask { out.push(Command::ClearAsk); self.follow(ui.ctx(), link, state, out); }
+        // Someone's card is next to the conversation. Without one it is a dialog.
+        if let Dialog::Person(id) = &self.dialog && !state.timeline.room.is_empty() {
+            self.looking.person.clone_from(id);
+            (self.dialog, self.side) = (Dialog::None, Side::Person);
+            if state.thread.is_some() { out.push(Command::CloseThread); }
+        }
+        if state.call.is_none() { (self.stage.full, self.stage.small) = (false, false); }
+        self.seen = false;
         self.layout(ui, state, &mut pics, out);
+        let wanted = self.seen.then(|| (state.settings.camera.clone(), state.settings.calls.background.clone()));
+        if self.watching != wanted { out.push(Command::Preview(wanted.is_some())); self.watching = wanted; }
         self.stage.tell(state.call.is_some(), out);
         self.dialogs(ui, state, &mut pics, out);
         out.extend(pics.wanted.into_iter().map(|(source, size)| Command::LoadPicture { source, size }));
@@ -272,13 +292,13 @@ impl Interface {
     fn shortcuts(&mut self, ui: &mut Ui, state: &State, out: &mut Vec<Command>) {
         use egui::Modifiers as M;
         let key = |m, k| ui.input_mut(|i| i.consume_key(m, k));
-        if key(M::COMMAND, Key::K) { ui.memory_mut(|m| m.request_focus(egui::Id::unique("room-search"))); }
-        if key(M::COMMAND, Key::F) && !state.timeline.room.is_empty() { self.side = Side::Search; self.looking.focus = true; }
+        if key(M::COMMAND, Key::K) { self.dialog = Dialog::spotlight(); }
+        if key(M::COMMAND, Key::F) && !state.timeline.room.is_empty() { self.side = Side::Info; self.looking.focus = true; if state.thread.is_some() { out.push(Command::CloseThread); } }
         if key(M::COMMAND, Key::Comma) { self.preferences = preferences::Page::open(state); self.dialog = Dialog::Settings; out.push(Command::Account(crate::backend::account::Action::Load)); }
         if key(M::COMMAND, Key::Slash) { self.dialog = Dialog::Help; }
         // The more keys, the earlier: these would match the ones with fewer as well.
         if key(M::COMMAND | M::SHIFT, Key::U) && !state.timeline.room.is_empty() { Self::pick_files(ui.ctx(), &state.timeline.room, false); }
-        if key(M::COMMAND | M::ALT, Key::H) { self.space = None; }
+        if key(M::COMMAND | M::ALT, Key::H) { self.list.space = None; }
         if key(M::COMMAND, Key::Period) && !state.timeline.room.is_empty() { self.side = if self.side == Side::None { Side::Info } else { Side::None }; }
         if key(M::COMMAND, Key::Q) { ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("quit"), true)); ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close); }
         if let Some(call) = &state.call {
@@ -288,7 +308,7 @@ impl Interface {
         if key(M::SHIFT, Key::Escape) { out.extend(state.rooms.iter().filter(|r| r.unread > 0 || r.marked_unread).map(|r| Command::MarkUnread { room: r.id.clone(), on: false })); }
         let fresh = if key(M::ALT | M::SHIFT, Key::ArrowDown) { 1 } else if key(M::ALT | M::SHIFT, Key::ArrowUp) { -1 } else { 0isize };
         if fresh != 0 {
-            let shown = visible(state, self.space.as_deref(), &self.search, self.filter);
+            let shown = visible(state, self.list.space.as_deref(), self.list.filter);
             let now = shown.iter().position(|r| r.id == state.timeline.room).map_or(-1, |i| i as isize);
             let news = |r: &RoomRow| r.unread > 0 || r.marked_unread;
             let next = if fresh > 0 { shown.iter().skip((now + 1) as usize).find(|r| news(r)) } else { shown.iter().take(now.max(0) as usize).rev().find(|r| news(r)) };
@@ -296,7 +316,7 @@ impl Interface {
         }
         let step = if key(M::ALT, Key::ArrowDown) { 1 } else if key(M::ALT, Key::ArrowUp) { -1 } else { 0isize };
         if step != 0 {
-            let shown = visible(state, self.space.as_deref(), &self.search, self.filter);
+            let shown = visible(state, self.list.space.as_deref(), self.list.filter);
             let now = shown.iter().position(|r| r.id == state.timeline.room).map_or(0, |i| i as isize + step);
             if let Some(room) = usize::try_from(now).ok().and_then(|i| shown.get(i)) { self.open(room.id.clone(), out); }
         }
@@ -326,116 +346,69 @@ impl Interface {
 
     fn layout(&mut self, ui: &mut Ui, state: &State, pics: &mut Pictures, out: &mut Vec<Command>) {
         let p = palette(ui.ctx());
-        if state.connection != Connection::Online || state.error.is_some() || state.notice.is_some() {
-            Panel::top("status").frame(Frame::new().fill(p.raised).inner_margin(Margin::symmetric(14, 6))).show(ui, |ui| ui.horizontal_wrapped(|ui| {
-                if let Some(error) = &state.error {
-                    ui.colored_label(p.alert, i18n::said(error));
-                    if ui.small_button(t("Dismiss")).clicked() { out.push(Command::ClearError); }
-                } else if let Some(notice) = &state.notice {
-                    ui.colored_label(p.good, i18n::said(notice));
-                    if ui.small_button(t("Dismiss")).clicked() { out.push(Command::ClearNotice); }
-                } else if state.connection == Connection::Offline { ui.label(t("You're offline. Messages will be sent when the connection returns.")); }
-                else { spinner(ui); ui.label(t("Connecting…")); }
-            }));
+        if let Some(error) = &state.error { bar(ui, "error", Tone::Bad, &i18n::said(error), false, |ui| if text_button(ui, t("Dismiss")) { out.push(Command::ClearError); }); }
+        else if let Some(notice) = &state.notice { bar(ui, "notice", Tone::Good, &i18n::said(notice), false, |ui| if text_button(ui, t("Dismiss")) { out.push(Command::ClearNotice); }); }
+        else if state.connection == Connection::Offline { bar(ui, "offline", Tone::Bad, t("You're offline. Messages will be sent when the connection returns."), false, |_| {}); }
+        else if state.connection != Connection::Online { bar(ui, "connecting", Tone::Info, t("Connecting…"), false, |_| {}); }
+        if let Some((version, page)) = &state.update { bar(ui, "update", Tone::Info, &tf("Tessera {} is out.", &[version]), false, |ui| {
+            if text_button(ui, t("Open the download page")) { ui.ctx().open_url(egui::OpenUrl::new_tab(page)); }
+            if text_button(ui, t("Dismiss")) { out.push(Command::ClearUpdate); }
+        }); }
+        if let Some((_, user)) = &state.unsure { bar(ui, "unsure", Tone::Info, &tf("Nobody called {} could be found. Is the address right?", &[user]), false, |ui| {
+            if text_button(ui, t("Invite anyway")) { out.push(Command::InviteAnyway(true)); }
+            if text_button(ui, t("Cancel")) { out.push(Command::InviteAnyway(false)); }
+        }); }
+        self.toasts(ui, state, out);
+        let here = state.call.as_ref().filter(|c| c.room == state.timeline.room);
+        if self.stage.full && let Some(call) = here {
+            CentralPanel::default().frame(Frame::new().fill(p.page)).show(ui, |ui| self.stage.show(ui, call, state, pics, out));
+            return;
         }
-        if let Some((version, page)) = &state.update {
-            Panel::top("update").frame(Frame::new().fill(p.tint).inner_margin(Margin::symmetric(14, 6))).show(ui, |ui| ui.horizontal_wrapped(|ui| {
-                ui.label(tf("Tessera {} is out.", &[version]));
-                if ui.small_button(t("Open the download page")).clicked() { ui.ctx().open_url(egui::OpenUrl::new_tab(page)); }
-                if ui.small_button(t("Dismiss")).clicked() { out.push(Command::ClearUpdate); }
-            }));
-        }
-        if let Some((_, user)) = &state.unsure {
-            Panel::top("unsure").frame(Frame::new().fill(p.tint).inner_margin(Margin::symmetric(14, 6))).show(ui, |ui| ui.horizontal_wrapped(|ui| {
-                ui.label(tf("Nobody called {} could be found. Is the address right?", &[user]));
-                if ui.small_button(t("Invite anyway")).clicked() { out.push(Command::InviteAnyway(true)); }
-                if ui.small_button(t("Cancel")).clicked() { out.push(Command::InviteAnyway(false)); }
-            }));
-        }
-        if state.unverified && !self.later {
-            Panel::top("unverified").frame(Frame::new().fill(p.accent.gamma_multiply(0.25)).inner_margin(Margin::symmetric(14, 6))).show(ui, |ui| ui.horizontal_wrapped(|ui| {
-                ui.label(t("Verify this session to read older messages and show others it's yours."));
-                if ui.small_button(t("Verify with another session")).clicked() { out.push(Command::Verify(None)); }
-                if ui.small_button(t("Use key")).on_hover_text(t("Recovery key")).clicked() { self.show_settings(preferences::Page::security(state), out); }
-                if ui.small_button(t("Later")).clicked() { self.later = true; }
-            }));
-        }
-        if let Some(new) = state.new_devices.first() {
-            Panel::top("new-session").frame(Frame::new().fill(p.accent.gamma_multiply(0.25)).inner_margin(Margin::symmetric(14, 6))).show(ui, |ui| ui.horizontal_wrapped(|ui| {
-                ui.label(tf("Someone signed in to your account: {}. Was that you?", &[if new.name.is_empty() { &new.id } else { &new.name }])).on_hover_text(format!("{}  {}", new.id, new.address));
-                if ui.small_button(t("Verify")).clicked() { out.push(Command::VerifySession(new.id.clone())); }
-                if ui.small_button(t("Yes, that was me")).clicked() { out.push(Command::AcceptSessions); }
-                if ui.small_button(RichText::new(t("No")).color(p.alert)).clicked() {
-                    self.preferences = preferences::Page::sessions(state);
-                    self.dialog = Dialog::Settings;
-                    out.extend([Command::Account(crate::backend::account::Action::Load), Command::Account(crate::backend::account::Action::LoadDevices)]);
-                }
-            }));
-        }
-        Panel::left("spaces").resizable(false).exact_size(68.0).frame(Frame::new().fill(p.rail).inner_margin(Margin::symmetric(14, 14))).show(ui, |ui| self.rail(ui, state, pics, out));
-        Panel::left("rooms").default_size(340.0).size_range(240.0..=460.0).frame(Frame::new().fill(p.side)).show(ui, |ui| self.rooms(ui, state, pics, out));
-        if let Some(call) = state.call.as_ref().filter(|c| c.room != state.timeline.room) { self.floating_call(ui, call, state, pics, out); }
+        let wide = state.settings.wide_rail;
+        Panel::left(egui::Id::unique(("spaces", wide))).resizable(false).exact_size(if wide { 252.0 } else { 68.0 }).frame(Frame::new().fill(p.rail).inner_margin(Margin::same(14))).show(ui, |ui| self.rail(ui, state, pics, out));
+        Panel::left("rooms").default_size(350.0).size_range(240.0..=460.0).frame(Frame::new().fill(p.side)).show(ui, |ui| self.rooms(ui, state, pics, out));
+        if let Some(call) = state.call.as_ref().filter(|c| c.room != state.timeline.room || self.stage.small) { self.floating_call(ui, call, state, pics, out); }
         let Some(room) = state.rooms.iter().find(|r| r.id == state.timeline.room) else {
-            CentralPanel::default().show(ui, |ui| ui.centered_and_justified(|ui| ui.label(RichText::new(t("Pick a conversation to start reading")).color(p.muted))));
+            CentralPanel::default().frame(Frame::new().fill(p.page)).show(ui, |ui| self.welcome(ui, state, pics, out));
             return;
         };
-        Panel::top("room-header").exact_size(64.0).frame(Frame::new().fill(p.page).inner_margin(Margin { left: 18, right: 12, top: 0, bottom: 0 })).show(ui, |ui| self.header(ui, room, state, pics, out));
-        if let Some(call) = state.call.as_ref().filter(|c| c.room == room.id) {
-            let full = self.stage.full;
-            let tall = if full { ui.available_height() } else if room.video { (ui.available_height() * 0.62).max(300.0) } else { 300.0 };
-            let panel = Panel::top(egui::Id::unique(("call", self.stage.full))).frame(Frame::new().fill(theme::DARK.page).inner_margin(Margin::same(12)));
-            let panel = if self.stage.full { panel.exact_size(tall) } else { panel.resizable(true).default_size(tall).size_range(160.0..=900.0) };
-            panel.show(ui, |ui| self.stage.show(ui, call, state, pics, out));
-            if self.stage.full { return; }
-        }
-        if room.membership != Membership::Joined {
-            CentralPanel::default().show(ui, |ui| ui.vertical_centered(|ui| {
-                ui.add_space(ui.available_height() * 0.3);
-                avatar(ui, &room.id, &room.name, state.face(room), 80.0, pics);
-                ui.add_space(8.0);
-                ui.heading(bidi::line(&room.name));
-                if room.membership == Membership::Knocked { ui.label(t("You asked to join. Someone in the room has to let you in.")); }
-                else {
-                    ui.label(t("You've been invited to this room."));
-                    if primary(ui, t("Accept"), 180.0) { out.push(Command::Join(room.id.clone())); }
-                }
-                if ui.button(if room.membership == Membership::Knocked { t("Take back the request") } else { t("Decline") }).clicked() { out.push(Command::Leave(room.id.clone())); }
-            }));
-            return;
-        }
+        if room.membership != Membership::Joined { CentralPanel::default().frame(Frame::new().fill(p.page)).show(ui, |ui| self.invitation(ui, room, state, pics, out)); return; }
+        Panel::top("room-header").exact_size(64.0).frame(Frame::new().fill(p.page).inner_margin(Margin { left: 16, right: 16, top: 0, bottom: 0 })).show(ui, |ui| self.header(ui, room, state, pics, out));
+        // A call takes the place of the conversation, which then is beside it. A room about its call opens at its door.
+        let call = here.filter(|_| !self.stage.small);
+        let door = here.is_none() && (room.video || self.lobby.as_ref().is_some_and(|l| l.room == room.id));
+        if call.is_none() && !door && self.side == Side::Chat { self.side = Side::None; }
         let mut link = None;
         // Where two don't fit next to each other, what was opened last has all the room until it is closed.
         let alone = ui.available_width() < 560.0 && (state.thread.is_some() || self.side != Side::None);
         if let Some((_, thread)) = &state.thread {
-            aside(ui, alone, Panel::right("thread").default_size(380.0).size_range(300.0..=600.0), Frame::new().fill(p.side), |ui| {
-                Panel::top("thread-title").exact_size(64.0).frame(Frame::new().inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 })).show(ui, |ui| if side::title(ui, t("Thread")) { out.push(Command::CloseThread); });
+            aside(ui, alone, Panel::right("thread").default_size(380.0).size_range(300.0..=600.0), Frame::new().fill(p.page), |ui| {
+                Panel::top("thread-title").exact_size(64.0).frame(Frame::new().inner_margin(Margin::symmetric(16, 0))).show(ui, |ui| {
+                    let (closed, back) = side::title(ui, t("Thread"), true);
+                    if closed || back { out.push(Command::CloseThread); }
+                    if closed { self.side = Side::None; } else if back && self.side != Side::Threads { self.beside(Side::Threads, room, state, out); }
+                });
                 self.composer(ui, true, t("Reply to thread…"), state, pics, out);
                 let seen = timeline(ui, thread, &mut Desk { pics, out, composer: &mut self.thread, dialog: &mut self.dialog, link: &mut link, thread: true });
                 self.mark_read(state, thread, true, seen, out);
             });
         } else if self.side != Side::None {
-            aside(ui, alone, Panel::right("side").default_size(340.0).size_range(260.0..=520.0), Frame::new().fill(p.side), |ui| self.side(ui, room, state, pics, &mut link, out));
-        }
-        // A room about its call opens at its door.
-        if room.video && state.call.as_ref().is_none_or(|c| c.room != room.id) {
-            Panel::top("lobby").frame(Frame::new().fill(theme::DARK.page).inner_margin(Margin::same(20))).show(ui, |ui| ui.vertical_centered(|ui| {
-                let names = room.in_call.iter().map(|u| named(state, u)).collect::<Vec<_>>().join(", ");
-                ui.label(RichText::new(if names.is_empty() { t("Nobody is here yet").to_owned() } else { tf("In the call: {}", &[&names]) }).color(theme::DARK.text));
-                ui.add_space(6.0);
-                if primary(ui, t("Join with video"), 180.0) { self.dialog = Dialog::None; out.push(Command::StartCall { room: room.id.clone(), video: true }); }
-            }));
+            aside(ui, alone, Panel::right("side").default_size(340.0).size_range(300.0..=560.0), Frame::new().fill(p.page), |ui| self.side(ui, room, state, pics, &mut link, out));
         }
         if !alone { CentralPanel::default().frame(Frame::new().fill(p.page)).show(ui, |ui| {
+            if let Some(call) = call { return self.stage.show(ui, call, state, pics, out); }
+            if door { return self.door(ui, room, state, pics, out); }
+            if self.looking.open { return self.found(ui, room, state, pics, out); }
             self.composer(ui, false, if room.encrypted { t("Send a message…") } else { t("Send an unencrypted message…") }, state, pics, out);
             if !state.timeline.typing.is_empty() && state.settings.view.typing {
-                Panel::bottom("typing").show_separator_line(false).frame(Frame::new().inner_margin(Margin { left: 64, right: 18, top: 0, bottom: 4 })).show(ui, |ui| ui.label(RichText::new(typing(&state.timeline.typing)).small().color(p.muted)));
+                Panel::bottom("typing").show_separator_line(false).frame(Frame::new().inner_margin(Margin { left: 82, right: 18, top: 0, bottom: 4 })).show(ui, |ui| ui.label(RichText::new(typing(&state.timeline.typing)).small().color(p.muted)));
             }
             for changed in &state.changed {
-                Panel::bottom(egui::Id::unique(("identity", &changed.user_id))).show_separator_line(false).frame(Frame::new().fill(if changed.verified { p.alert } else { p.accent }.gamma_multiply(0.2)).inner_margin(Margin::symmetric(16, 8))).show(ui, |ui| ui.horizontal_wrapped(|ui| {
-                    ui.label(tf(if changed.verified { "The identity of {} was reset, although you had verified it. Verify them again, or go on without that." } else { "The identity of {} was reset. Ask them about it if you didn't expect that." }, &[&changed.name])).on_hover_text(&changed.user_id);
-                    if ui.small_button(t("Verify")).clicked() { out.push(Command::Verify(Some(changed.user_id.clone()))); }
-                    if ui.small_button(if changed.verified { t("Go on without verification") } else { t("OK") }).clicked() { out.push(Command::AcceptIdentity(changed.user_id.clone())); }
-                }));
+                let words = tf(if changed.verified { "The identity of {} was reset, although you had verified it. Verify them again, or go on without that." } else { "The identity of {} was reset. Ask them about it if you didn't expect that." }, &[&changed.name]);
+                bar(ui, ("identity", &changed.user_id), if changed.verified { Tone::Bad } else { Tone::Info }, &words, true, |ui| {
+                    if text_button(ui, t("Verify")) { out.push(Command::Verify(Some(changed.user_id.clone()))); }
+                    if text_button(ui, if changed.verified { t("Go on without verification") } else { t("OK") }) { out.push(Command::AcceptIdentity(changed.user_id.clone())); }
+                });
             }
             self.banner(ui, room, state, out);
             let seen = timeline(ui, &state.timeline, &mut Desk { pics, out, composer: &mut self.main, dialog: &mut self.dialog, link: &mut link, thread: false });
@@ -446,347 +419,69 @@ impl Interface {
         if let Some(link) = link { self.follow(ui.ctx(), &link, state, out); }
     }
 
+    /// What the account wants to know, on a card at the upper left. The most urgent one comes first.
+    fn toasts(&mut self, ui: &mut Ui, state: &State, out: &mut Vec<Command>) {
+        if state.ringing.is_some() { return; }
+        if let Some(new) = state.new_devices.first() {
+            let name = if new.name.is_empty() { &new.id } else { &new.name };
+            toast(ui, "new-session", Icon::Devices, t("New login. Was this you?"), |ui| {
+                ui.label(tf("Someone signed in to your account: {}. Was that you?", &[name])).on_hover_text(format!("{}  {}", new.id, new.address));
+                if text_button(ui, t("Verify")) { out.push(Command::VerifySession(new.id.clone())); }
+                ui.horizontal(|ui| {
+                    let half = (ui.available_width() - 8.0) / 2.0;
+                    if labelled(ui, Icon::Close, t("No"), half, false) {
+                        self.show_settings(preferences::Page::sessions(state), out);
+                        out.push(Command::Account(crate::backend::account::Action::LoadDevices));
+                    }
+                    if labelled(ui, Icon::Check, t("Yes, that was me"), half, true) { out.push(Command::AcceptSessions); }
+                });
+            });
+        } else if state.unverified && !self.later {
+            toast(ui, "unverified", Icon::Key, t("Verify this session"), |ui| {
+                ui.label(t("Verify this session to read older messages and show others it's yours."));
+                let wide = ui.available_width();
+                if primary(ui, t("Verify with another session"), wide) { out.push(Command::Verify(None)); }
+                ui.horizontal(|ui| {
+                    let half = (ui.available_width() - 8.0) / 2.0;
+                    if ui.add(egui::Button::new(t("Use key")).min_size(vec2(half, 36.0))).on_hover_text(t("Recovery key")).clicked() { self.show_settings(preferences::Page::encryption(state), out); }
+                    if ui.add(egui::Button::new(t("Later")).min_size(vec2(half, 36.0))).clicked() { self.later = true; }
+                });
+            });
+        }
+    }
+
+    /// A room that one was invited to, or asked to get into.
+    fn invitation(&mut self, ui: &mut Ui, room: &RoomRow, state: &State, pics: &mut Pictures, out: &mut Vec<Command>) {
+        let p = palette(ui.ctx());
+        let knocked = room.membership == Membership::Knocked;
+        let who = room.inviter.as_ref().map(|u| named(state, u));
+        ui.vertical_centered(|ui| {
+            ui.spacing_mut().item_spacing.y = 12.0;
+            ui.add_space((ui.available_height() * 0.5 - 190.0).max(24.0));
+            ui.label(RichText::new(if knocked { tf("You asked to join {}", &[&bidi::line(&room.name)]) } else if room.direct { tf("Do you want to chat with {}?", &[&bidi::line(who.as_deref().unwrap_or(&room.name))]) } else { tf("Do you want to join {}?", &[&bidi::line(&room.name)]) }).size(24.0).family(theme::bold_family()));
+            avatar(ui, &room.id, &room.name, state.face(room), 64.0, pics);
+            if knocked { ui.label(t("Someone in the room has to let you in.")); }
+            else if let (Some(who), Some(id)) = (&who, &room.inviter) {
+                ui.label(tf("{} invited you", &[who]));
+                if who != id { ui.label(RichText::new(id).small().color(p.muted)); }
+            } else { ui.label(t("You've been invited to this room.")); }
+            if !room.topic.is_empty() { ui.scope(|ui| { ui.set_max_width(480.0); ui.add(egui::Label::new(RichText::new(&room.topic).color(p.muted)).wrap()); }); }
+            ui.add_space(8.0);
+            if !knocked && primary(ui, if room.direct { t("Start chatting") } else { t("Accept") }, 240.0) { out.push(Command::Join(room.id.clone())); }
+            if ui.add(egui::Button::new(if knocked { t("Take back the request") } else { t("Decline") }).min_size(vec2(240.0, 36.0))).clicked() { out.push(Command::Leave(room.id.clone())); }
+            if !knocked && let Some(id) = &room.inviter && ui.add(egui::Button::new(RichText::new(t("Decline and block")).color(p.alert)).min_size(vec2(240.0, 36.0))).clicked() {
+                out.push(Command::Account(crate::backend::account::Action::Ignore { user: id.clone(), on: true }));
+                out.push(Command::Leave(room.id.clone()));
+            }
+        });
+    }
+
     fn show_settings(&mut self, page: preferences::Page, out: &mut Vec<Command>) {
         self.preferences = page;
         self.dialog = Dialog::Settings;
         out.push(Command::Account(crate::backend::account::Action::Load));
     }
 
-    fn rail(&mut self, ui: &mut Ui, state: &State, pics: &mut Pictures, out: &mut Vec<Command>) {
-        let p = palette(ui.ctx());
-        ui.spacing_mut().item_spacing.y = 8.0;
-        let name = if state.me.name.is_empty() { &state.me.user_id } else { &state.me.name };
-        let me = spot(ui, name, false, |ui, rect| paint_avatar(ui, rect, &state.me.user_id, name, state.me.avatar.as_deref(), pics));
-        egui::Popup::menu(&me).show(|ui| {
-            ui.set_min_width(230.0);
-            Frame::new().inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
-                ui.label(RichText::new(bidi::line(name)).family(theme::bold_family()));
-                ui.label(RichText::new(&state.me.user_id).small().color(p.muted));
-            });
-            ui.separator();
-            if item(ui, Icon::Settings, t("Settings"), p.text).clicked() { self.show_settings(preferences::Page::open(state), out); ui.close(); }
-            if item(ui, Icon::Devices, t("Sessions"), p.text).clicked() { self.show_settings(preferences::Page::sessions(state), out); out.push(Command::Account(crate::backend::account::Action::LoadDevices)); ui.close(); }
-            if item(ui, Icon::People, t("Other accounts"), p.text).clicked() { self.dialog = Dialog::Profiles { known: crate::profiles::names(), current: crate::profiles::current(), name: String::new() }; ui.close(); }
-            if item(ui, Icon::Info, t("Commands and shortcuts"), p.text).clicked() { self.dialog = Dialog::Help; ui.close(); }
-        });
-        ui.add_space(6.0);
-        if spot(ui, t("Home"), self.space.is_none(), |ui, rect| { ui.painter().rect_filled(rect, 8, p.raised); icon::paint(ui.painter(), icon::within(rect, 20.0), Icon::Home, p.text); }).clicked() { self.space = None; }
-        let loud: std::collections::HashSet<&str> = state.rooms.iter().filter(|r| !r.muted && (r.unread > 0 || r.marked_unread)).map(|r| r.id.as_str()).collect();
-        ScrollArea::vertical().max_height((ui.available_height() - 48.0).max(40.0)).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
-            for space in state.rooms.iter().filter(|r| r.is_space && r.membership == Membership::Joined) {
-                let response = spot(ui, &space.name, self.space.as_ref() == Some(&space.id), |ui, rect| paint_face(ui, rect, 8.0, &space.id, &space.name, space.avatar.as_deref(), pics));
-                let below = state.space_children.get(&space.id).map_or(&[][..], Vec::as_slice);
-                if below.iter().any(|id| loud.contains(id.as_str())) {
-                    let at = response.rect.right_top() + vec2(-4.0, 5.0);
-                    ui.painter().circle_filled(at, 6.0, p.rail);
-                    ui.painter().circle_filled(at, 4.0, p.accent);
-                }
-                if response.clicked() { self.space = Some(space.id.clone()); }
-                response.context_menu(|ui| self.space_menu(ui, space, state, out));
-            }
-            if spot(ui, t("New space"), false, |ui, rect| { ui.painter().rect_filled(rect, 8, p.raised); icon::paint(ui.painter(), icon::within(rect, 18.0), Icon::Plus, p.muted); }).clicked() {
-                self.dialog = Dialog::NewRoom { name: String::new(), topic: String::new(), encrypted: false, public: false, space: true, video: false };
-            }
-        });
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| if icon_button(ui, Icon::Settings, t("Settings"), 40.0).clicked() { self.show_settings(preferences::Page::open(state), out); });
-    }
-
-    fn space_menu(&mut self, ui: &mut Ui, space: &RoomRow, state: &State, out: &mut Vec<Command>) {
-        let p = palette(ui.ctx());
-        if item(ui, Icon::Explore, t("Rooms in this space"), p.text).clicked() { self.dialog = Dialog::Space(space.id.clone()); out.push(Command::Room { room: space.id.clone(), action: crate::backend::rooms::Action::BrowseSpace }); ui.close(); }
-        if item(ui, Icon::Person, t("Invite"), p.text).clicked() { self.dialog = Dialog::Invite { room: space.id.clone(), who: String::new() }; ui.close(); }
-        if item(ui, Icon::Settings, t("Space settings"), p.text).clicked() { self.room_settings(space, state, room::Tab::General, out); ui.close(); }
-        if item(ui, Icon::Leave, t("Leave"), p.alert).clicked() { self.dialog = Dialog::Leave(space.id.clone()); ui.close(); }
-    }
-
-    fn rooms(&mut self, ui: &mut Ui, state: &State, pics: &mut Pictures, out: &mut Vec<Command>) {
-        let p = palette(ui.ctx());
-        ui.spacing_mut().item_spacing.y = 0.0;
-        let browse = Dialog::Directory { query: String::new(), server: String::new() };
-        let find = Panel::top("room-search-row").exact_size(64.0).frame(Frame::new().inner_margin(Margin::symmetric(12, 0))).show(ui, |ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if icon_button(ui, Icon::Explore, t("Browse public rooms"), 36.0).clicked() { self.dialog = browse; out.push(Command::Browse { query: String::new(), server: String::new() }); }
-            search_field(ui, &mut self.search, t("Find a conversation"), Some(egui::Id::unique("room-search")))
-        }).inner).inner;
-        let space = self.space.as_ref().and_then(|id| state.rooms.iter().find(|r| r.id == *id));
-        Frame::new().inner_margin(Margin { left: 16, right: 12, top: 10, bottom: 8 }).show(ui, |ui| ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let new = icon_button(ui, Icon::Compose, t("New"), 32.0);
-            egui::Popup::menu(&new).show(|ui| {
-                if item(ui, Icon::Chat, t("Direct message"), p.text).clicked() { self.dialog = Dialog::Direct(String::new()); ui.close(); }
-                if item(ui, Icon::People, t("Room"), p.text).clicked() { self.dialog = Dialog::NewRoom { name: String::new(), topic: String::new(), encrypted: true, public: false, space: false, video: false }; ui.close(); }
-                if item(ui, Icon::Grid, t("Space"), p.text).clicked() { self.dialog = Dialog::NewRoom { name: String::new(), topic: String::new(), encrypted: false, public: false, space: true, video: false }; ui.close(); }
-                if item(ui, Icon::Link, t("Join by address"), p.text).clicked() { self.dialog = Dialog::Join(String::new()); ui.close(); }
-            });
-            let order = icon_button(ui, Icon::Sort, t("Order and sections"), 32.0);
-            egui::Popup::menu(&order).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-                use crate::{backend::common::Action, settings::Order};
-                let mut settings = state.settings.clone();
-                ui.label(RichText::new(t("Sort by")).small().color(p.muted));
-                for (order, label) in [(Order::Activity, t("Activity")), (Order::Unread, t("Unread first")), (Order::Alphabet, t("A to Z"))] { ui.radio_value(&mut settings.order, order, label); }
-                ui.add_enabled(!settings.compact, egui::Checkbox::new(&mut settings.last_messages, t("Show the last message below each conversation")));
-                ui.checkbox(&mut settings.home_all, t("Show all rooms in Home")).on_hover_text(t("Otherwise rooms of your spaces are only listed there."));
-                if settings != state.settings { out.push(Command::Configure(settings)); }
-                ui.separator();
-                let sections = &state.common.sections;
-                let (mut shown, mut people) = (sections.shown, sections.people);
-                if ui.checkbox(&mut shown, t("Show sections")).changed() { out.push(Command::Common(Action::ShowSections(shown))); }
-                if ui.add_enabled(shown, egui::Checkbox::new(&mut people, t("People in their own section"))).changed() { out.push(Command::Common(Action::ShowPeople(people))); }
-                if shown && item(ui, Icon::Plus, t("New section…"), p.text).clicked() { self.dialog = Dialog::Section { tag: None, name: String::new(), room: None }; ui.close(); }
-            });
-            if let Some(space) = space {
-                let more = icon_button(ui, Icon::Down, t("Space"), 32.0);
-                egui::Popup::menu(&more).show(|ui| self.space_menu(ui, space, state, out));
-            }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(space.map_or(t("Home"), |r| &r.name)).size(20.0).family(theme::bold_family())).truncate()));
-        })));
-        let invited = self.filter == Filter::Invites || state.rooms.iter().any(|r| r.membership == Membership::Invited);
-        Frame::new().inner_margin(Margin { left: 12, right: 12, top: 0, bottom: 12 }).show(ui, |ui| ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(5.0, 6.0);
-            for (f, label) in [(Filter::Unread, t("Unread")), (Filter::People, t("People")), (Filter::Rooms, t("Rooms")), (Filter::Favourites, t("Favourites")), (Filter::Invites, t("Invites"))] {
-                if f == Filter::Invites && !invited { continue; }
-                let on = self.filter == f;
-                let (fill, color, edge) = if on { (p.text, p.page, p.text) } else { (p.side, p.text, p.border) };
-                let chip = egui::Button::new(RichText::new(label).family(egui::FontFamily::Proportional).size(13.0).color(color)).small().selected(on).fill(fill).stroke(Stroke::new(1.0, edge)).min_size(vec2(0.0, 28.0));
-                if ui.add(chip).clicked() { self.filter = if on { Filter::All } else { f }; }
-            }
-        }));
-        let shown = visible(state, self.space.as_deref(), &self.search, self.filter);
-        // Enter opens the first match.
-        if find.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) && let Some(room) = shown.first() { self.search.clear(); self.open(room.id.clone(), out); return; }
-        let small = state.settings.compact;
-        // One line for each then, with the usual pictures.
-        let brief = small || !state.settings.last_messages;
-        let height = if small { 40.0 } else if brief { 44.0 } else { 52.0 };
-        let plain = self.filter != Filter::All || !self.search.trim().is_empty();
-        let lines: Vec<Entry> = if plain { shown.into_iter().map(Entry::Room).collect() } else { grouped(state, shown) };
-        let tall = |entry: &Entry| if let Entry::Room(_) = entry { height } else { 36.0 };
-        ScrollArea::vertical().auto_shrink(false).show_viewport(ui, |ui, view| { let mut below = 0.0; for entry in &lines {
-            let top = below;
-            below += tall(entry);
-            // Only what can be seen is worth the work.
-            if below < view.top() || top > view.bottom() { ui.add_space(tall(entry)); continue; }
-            let room = match *entry { Entry::Room(room) => room, Entry::Heading { tag, rooms, unread } => { self.heading(ui, tag, rooms, unread, state, out); continue; } };
-            let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &room.name));
-            let (open, over) = (state.timeline.room == room.id, ui.rect_contains_pointer(rect));
-            let inside = rect.shrink2(vec2(12.0, if small { 2.0 } else { 4.0 }));
-            if open {
-                ui.painter().rect_filled(inside, 8, p.raised);
-                ui.painter().rect_filled(Rect::from_min_max(egui::pos2(rect.left(), inside.top() + 5.0), egui::pos2(rect.left() + 4.0, inside.bottom() - 5.0)), CornerRadius { nw: 0, sw: 0, ne: 4, se: 4 }, p.accent);
-            } else if over || response.has_focus() { ui.painter().rect_filled(inside, 8, p.hover); }
-            let side = if small { 24.0 } else { 32.0 };
-            let face = Rect::from_center_size(inside.left_center() + vec2(8.0 + side / 2.0, 0.0), vec2(side, side));
-            paint_avatar(ui, face, &room.id, &room.name, state.face(room), pics);
-            if let Some(presence) = room.partner.as_ref().and_then(|u| state.presence.get(u)) { dot(ui, face, presence, if open { p.raised } else if over { p.hover } else { p.side }); }
-            // What is new stands at the end of the row, until the pointer is there to open the menu.
-            let mut end = inside.right() - 8.0;
-            let more = over.then(|| {
-                let spot = Rect::from_center_size(egui::pos2(end - 10.0, rect.center().y), vec2(28.0, 28.0));
-                let more = ui.interact(spot, response.id.with("more"), Sense::click());
-                more.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, t("More")));
-                icon::paint(ui.painter(), icon::within(spot, 20.0), Icon::More, if more.hovered() { p.text } else { p.muted });
-                more
-            });
-            let unread = room.unread > 0 || room.marked_unread || room.membership == Membership::Invited;
-            if more.is_some() { end -= 28.0; } else {
-                if unread && room.unread == 0 && room.mentions == 0 && room.membership != Membership::Invited { ui.painter().circle_filled(egui::pos2(end - 5.0, rect.center().y), 4.0, p.accent); end -= 14.0; }
-                else if unread {
-                    let count = if room.mentions > 0 { room.mentions } else { room.unread.max(1) };
-                    let text = ui.painter().layout_no_wrap(if count > 99 { "99+".into() } else { count.to_string() }, FontId::new(11.0, theme::bold_family()), if room.muted { p.page } else { p.on_accent });
-                    let badge = Rect::from_center_size(egui::pos2(end - (text.size().x + 10.0).max(18.0) / 2.0, rect.center().y), vec2((text.size().x + 10.0).max(18.0), 18.0));
-                    ui.painter().rect_filled(badge, 9, if room.muted { p.muted } else { p.accent });
-                    ui.painter().galley(badge.center() - text.size() / 2.0, text, p.on_accent);
-                    end = badge.left() - 4.0;
-                    if room.mentions > 0 { ui.painter().text(egui::pos2(end - 7.0, rect.center().y), Align2::CENTER_CENTER, "@", FontId::new(14.0, theme::bold_family()), p.accent); end -= 18.0; }
-                }
-                if !room.in_call.is_empty() { icon::paint(ui.painter(), Rect::from_center_size(egui::pos2(end - 8.0, rect.center().y), vec2(17.0, 17.0)), Icon::Video, p.accent); end -= 22.0; }
-                else if room.muted { icon::paint(ui.painter(), Rect::from_center_size(egui::pos2(end - 8.0, rect.center().y), vec2(17.0, 17.0)), Icon::BellOff, p.muted); end -= 22.0; }
-            }
-            let left = face.right() + 12.0;
-            let below = if brief { String::new() } else if room.in_call.is_empty() { bidi::line(&room.preview).into_owned() } else { tf("In call: {}", &[&room.in_call.len().to_string()]) };
-            let font = FontId::new(15.0, if unread { theme::bold_family() } else { egui::FontFamily::Proportional });
-            let middle = rect.center().y;
-            let good = room.partner.as_ref().is_some_and(|u| state.trusted.contains(u));
-            let high = if below.is_empty() { middle } else { middle - 9.0 };
-            let wide = line(ui, egui::pos2(left, high), end - left - if good { 22.0 } else { 4.0 }, &bidi::line(&room.name), font, p.text);
-            if good { icon::badge(ui.painter(), Rect::from_center_size(egui::pos2(left + wide + 11.0, high), vec2(14.0, 14.0)), p.good, p.side); }
-            if !below.is_empty() { line(ui, egui::pos2(left, middle + 11.0), end - left - 4.0, &below, FontId::proportional(13.0), if room.in_call.is_empty() { p.muted } else { p.accent }); }
-            if response.clicked() { self.open(room.id.clone(), out); }
-            let asked = response.secondary_clicked() || more.is_some_and(|m| m.clicked());
-            egui::Popup::menu(&response).open_memory(asked.then_some(egui::SetOpenCommand::Bool(true))).at_pointer_fixed().show(|ui| {
-                let id = room.id.clone();
-                for (icon, label, command) in [
-                    (Icon::Chat, if room.marked_unread { t("Clear unread mark") } else { t("Mark as unread") }, Command::MarkUnread { room: id.clone(), on: !room.marked_unread }),
-                    (Icon::Star, if room.favourite { t("Remove from favourites") } else { t("Add to favourites") }, Command::Favourite { room: id.clone(), on: !room.favourite }),
-                    (Icon::Down, if room.low_priority { t("Normal priority") } else { t("Low priority") }, Command::LowPriority { room: id.clone(), on: !room.low_priority }),
-                    (Icon::Link, t("Copy link"), Command::Room { room: id.clone(), action: crate::backend::rooms::Action::CopyLink }),
-                ] { if item(ui, icon, label, p.text).clicked() { out.push(command); ui.close(); } }
-                let notify = egui::containers::menu::SubMenuButton::from_button(egui::Button::new(t("Notify me about")).right_text("⏵").with_class(theme::ICON));
-                let (notify, _) = notify.ui(ui, |ui| for (level, label) in room::levels() { if ui.radio(room.notify == Some(level), label).clicked() { out.push(Command::SetNotify { room: id.clone(), level }); ui.close(); } });
-                icon::paint(ui.painter(), icon::before(notify.rect), Icon::Bell, p.muted);
-                if state.common.sections.shown && room.membership == Membership::Joined {
-                    use crate::backend::common::Action;
-                    let now = state.tags.get(&id);
-                    let into = egui::containers::menu::SubMenuButton::from_button(egui::Button::new(t("Move to section")).right_text("⏵").with_class(theme::ICON));
-                    let (into, _) = into.ui(ui, |ui| {
-                        for s in &state.common.sections.known { if ui.radio(now == Some(&s.tag), &s.name).clicked() { out.push(Command::Common(Action::PutInSection { room: id.clone(), tag: Some(s.tag.clone()) })); ui.close(); } }
-                        if now.is_some() && ui.button(t("Take out of its section")).clicked() { out.push(Command::Common(Action::PutInSection { room: id.clone(), tag: None })); ui.close(); }
-                        if ui.button(t("New section…")).clicked() { self.dialog = Dialog::Section { tag: None, name: String::new(), room: Some(id.clone()) }; ui.close(); }
-                    });
-                    icon::paint(ui.painter(), icon::before(into.rect), Icon::Grid, p.muted);
-                }
-                if item(ui, Icon::Settings, t("Room settings"), p.text).clicked() { self.room_settings(room, state, room::Tab::General, out); ui.close(); }
-                if item(ui, Icon::Leave, t("Leave"), p.alert).clicked() { self.dialog = Dialog::Leave(id); ui.close(); }
-            });
-        } });
-    }
-
-    /// The name of a section, which opens and closes it.
-    fn heading(&mut self, ui: &mut Ui, tag: &str, rooms: usize, unread: usize, state: &State, out: &mut Vec<Command>) {
-        use crate::backend::common::Action;
-        let p = palette(ui.ctx());
-        let own = state.common.sections.known.iter().find(|s| s.tag == tag);
-        let name = match tag { INVITED => t("Invites"), FAVOURITES => t("Favourites"), LATER => t("Low priority"), Sections::PEOPLE => t("People"), Sections::CHATS => t("Chats"), _ => own.map_or("", |s| &s.name) };
-        let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
-        let closed = state.settings.closed.contains(tag);
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tf(if closed { "Open section {}" } else { "Close section {}" }, &[name])));
-        if response.hovered() || response.has_focus() { ui.painter().rect_filled(rect.shrink2(vec2(12.0, 3.0)), 8, p.hover); }
-        let arrow = Rect::from_center_size(egui::pos2(rect.left() + 27.0, rect.center().y), vec2(16.0, 16.0));
-        icon::paint(ui.painter(), arrow, if closed { Icon::Right } else { Icon::Down }, p.muted);
-        line(ui, egui::pos2(rect.left() + 40.0, rect.center().y), rect.width() - 90.0, &bidi::line(name), FontId::new(13.0, theme::bold_family()), p.muted);
-        // Closed ones still tell that something is new inside.
-        let count = if closed && unread > 0 { unread } else { rooms };
-        ui.painter().text(egui::pos2(rect.right() - 20.0, rect.center().y), Align2::RIGHT_CENTER, count.to_string(), FontId::proportional(12.0), if closed && unread > 0 { p.accent } else { p.muted });
-        if response.clicked() {
-            let mut settings = state.settings.clone();
-            if !settings.closed.remove(tag) { settings.closed.insert(tag.into()); }
-            out.push(Command::Configure(settings));
-        }
-        if !state.common.sections.order.iter().any(|t| t == tag) { return; }
-        response.context_menu(|ui| {
-            for (label, down) in [(t("Move up"), false), (t("Move down"), true)] { if ui.button(label).clicked() { out.push(Command::Common(Action::MoveSection { tag: tag.into(), down })); ui.close(); } }
-            if let Some(own) = own {
-                if item(ui, Icon::Edit, t("Rename"), p.text).clicked() { self.dialog = Dialog::Section { tag: Some(own.tag.clone()), name: own.name.clone(), room: None }; ui.close(); }
-                if item(ui, Icon::Trash, t("Remove section"), p.alert).on_hover_text(t("Its rooms stay, under Chats.")).clicked() { out.push(Command::Common(Action::RemoveSection(own.tag.clone()))); ui.close(); }
-            }
-        });
-    }
-
-    fn header(&mut self, ui: &mut Ui, room: &RoomRow, state: &State, pics: &mut Pictures, out: &mut Vec<Command>) {
-        let p = palette(ui.ctx());
-        let joined = room.membership == Membership::Joined;
-        // In a small window only the most needed buttons fit next to the name; the room's information leads to the rest.
-        let narrow = ui.available_width() < 580.0;
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            if joined {
-                let on = |side: Side| self.side == side && state.thread.is_none();
-                let (people, info, threads) = (on(Side::Members), on(Side::Info), on(Side::Threads));
-                if !narrow && face_pile(ui, room, state, people, pics).clicked() { self.beside(Side::Members, room, state, out); }
-                if icon_toggle(ui, Icon::Info, t("Room info"), 36.0, info).clicked() { self.beside(Side::Info, room, state, out); }
-                if !narrow && icon_toggle(ui, Icon::Threads, t("Threads"), 36.0, threads).clicked() { self.beside(Side::Threads, room, state, out); }
-                if state.call.is_none() {
-                    if !room.in_call.is_empty() { if primary(ui, &tf("Join call ({})", &[&room.in_call.len().to_string()]), 0.0) { out.push(Command::StartCall { room: room.id.clone(), video: false }); } }
-                    else {
-                        let voice = icon_button(ui, Icon::Voice, t("Voice call"), 36.0);
-                        // Two people can also do without a call server.
-                        if room.members == 2 { egui::Popup::menu(&voice).show(|ui| {
-                            if item(ui, Icon::Voice, t("Group call"), p.text).clicked() { out.push(Command::StartCall { room: room.id.clone(), video: false }); ui.close(); }
-                            if item(ui, Icon::Person, t("Direct call"), p.text).on_hover_text(t("Connects the two of you without a call server. Works with older apps.")).clicked() { out.push(Command::StartDirectCall { room: room.id.clone(), video: false }); ui.close(); }
-                        }); }
-                        else if voice.clicked() { out.push(Command::StartCall { room: room.id.clone(), video: false }); }
-                        if icon_button(ui, Icon::Video, t("Video call"), 36.0).clicked() { out.push(Command::StartCall { room: room.id.clone(), video: true }); }
-                    }
-                }
-            }
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 12.0;
-                let face = avatar(ui, &room.id, &room.name, state.face(room), 40.0, pics);
-                let open = !room.encrypted;
-                let name = egui::Label::new(RichText::new(bidi::line(&room.name)).size(17.0).family(theme::bold_family())).truncate().sense(Sense::click());
-                let partner = room.partner.as_ref();
-                let (good, presence) = (partner.is_some_and(|u| state.trusted.contains(u)), partner.and_then(|u| state.presence.get(u)));
-                if let Some(presence) = presence { dot(ui, face.rect, presence, p.page); }
-                let width = (ui.available_width() - if open { 32.0 } else { 0.0 } - if good { 30.0 } else { 0.0 }).max(20.0);
-                let name = ui.scope(|ui| { ui.set_max_width(width); ui.add(name) }).inner.on_hover_cursor(egui::CursorIcon::PointingHand);
-                let name = if room.topic.is_empty() { name } else { name.on_hover_text(bidi::line(&room.topic)) };
-                if good { trusted(ui, 18.0); }
-                if open {
-                    let (rect, lock) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                    icon::paint(ui.painter(), rect, Icon::LockOff, p.muted);
-                    lock.on_hover_text(t("Not encrypted"));
-                }
-                if let Some(presence) = presence && ui.available_width() > 60.0 {
-                    ui.add(egui::Label::new(RichText::new(around(presence)).size(13.0).color(p.muted)).truncate()).on_hover_text(&presence.said);
-                }
-                if joined && (face.clicked() || name.clicked()) { self.beside(Side::Info, room, state, out); }
-            });
-        });
-    }
-
-    /// The pinned messages above the conversation, one at a time. Each click leads to one and brings up the one before it.
-    fn banner(&mut self, ui: &mut Ui, room: &RoomRow, state: &State, out: &mut Vec<Command>) {
-        let p = palette(ui.ctx());
-        let pinned: Vec<&Message> = state.pinned.iter().filter_map(|r| match r { Row::Message(m) if m.event_id.as_ref().is_some_and(|id| room.pinned.contains(id)) => Some(&**m), _ => None }).collect();
-        let count = pinned.len();
-        if self.pin.0 != room.id || self.pin.1 != count { self.pin = (room.id.clone(), count, count.saturating_sub(1)); }
-        let Some(m) = pinned.get(self.pin.2) else { return };
-        let now = self.pin.2;
-        Panel::top("pinned-banner").exact_size(if count > 1 { 60.0 } else { 48.0 }).frame(Frame::new().fill(p.page).inner_margin(Margin { left: 16, right: 12, top: 0, bottom: 0 })).show(ui, |ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if count > 1 {
-                let open = self.side == Side::Pinned && state.thread.is_none();
-                if ui.button(if open { t("Close list") } else { t("View all") }).clicked() { self.beside(Side::Pinned, room, state, out); }
-            }
-            let (rect, response) = ui.allocate_exact_size(ui.available_size(), Sense::click());
-            let text = format!("{}: {}", m.sender_name, message::gist(&m.body));
-            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{} {text}", t("Pinned message"))));
-            if response.hovered() || response.has_focus() { ui.painter().rect_filled(rect.shrink2(vec2(0.0, 5.0)), 8, p.hover); }
-            let mut left = rect.left() + 8.0;
-            if count > 1 {
-                // Never more than three marks; with more messages they stand for the group that the current one is in.
-                let marks = count.min(3);
-                let (first, tall) = (now / marks * marks, (rect.height() - 20.0) / marks as f32);
-                for i in 0..marks {
-                    if first + i >= count { continue; }
-                    let top = rect.top() + 10.0 + tall * i as f32;
-                    ui.painter().rect_filled(Rect::from_min_size(egui::pos2(left, top), vec2(2.0, tall - 2.0)), 1, if first + i == now { p.accent } else { p.border });
-                }
-                left += 12.0;
-            }
-            icon::paint(ui.painter(), Rect::from_center_size(egui::pos2(left + 10.0, rect.center().y), vec2(20.0, 20.0)), Icon::Pin, p.muted);
-            left += 30.0;
-            let wide = rect.right() - left - 8.0;
-            if count > 1 { line(ui, egui::pos2(left, rect.center().y - 10.0), wide, &tf("{} of {} pinned messages", &[&(now + 1).to_string(), &count.to_string()]), FontId::new(13.0, theme::bold_family()), p.accent); }
-            line(ui, egui::pos2(left, rect.center().y + if count > 1 { 10.0 } else { 0.0 }), wide, &bidi::line(&text), FontId::proportional(14.5), p.text);
-            if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(id) = &m.event_id {
-                out.push(Command::OpenAt { room: room.id.clone(), event_id: id.clone() });
-                self.pin.2 = now.checked_sub(1).unwrap_or(count - 1);
-            }
-        }));
-    }
-
-    /// Opens something next to the conversation, or closes it if it is there already.
-    fn beside(&mut self, side: Side, room: &RoomRow, state: &State, out: &mut Vec<Command>) {
-        let same = self.side == side && state.thread.is_none();
-        if state.thread.is_some() { out.push(Command::CloseThread); }
-        self.side = if same { Side::None } else { side };
-        self.looking.focus = true;
-        match self.side {
-            Side::Polls => out.push(Command::Room { room: room.id.clone(), action: crate::backend::rooms::Action::Polls }),
-            Side::Threads => out.push(Command::Room { room: room.id.clone(), action: crate::backend::rooms::Action::Threads }),
-            _ => {}
-        }
-    }
-}
-
-/// An entry of the rail, with an outline around the one that is open.
-fn spot(ui: &mut Ui, label: &str, open: bool, draw: impl FnOnce(&mut Ui, Rect)) -> egui::Response {
-    let p = palette(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
-    if open { ui.painter().rect_stroke(rect, 12, Stroke::new(3.0, p.text), egui::StrokeKind::Inside); }
-    else if response.hovered() || response.has_focus() { ui.painter().rect_filled(rect, 12, p.raised); }
-    draw(ui, rect.shrink(if open { 5.0 } else { 4.0 }));
-    response.on_hover_text(label)
 }
 
 /// Turns while something is awaited. Unlike egui's own it doesn't ask for as many pictures as the screen can show.
@@ -814,16 +509,18 @@ fn icon_colored(ui: &mut Ui, icon: Icon, label: &str, size: f32, on: bool, usual
     let enabled = ui.is_enabled();
     response.widget_info(|| if on { egui::WidgetInfo::selected(egui::Role::Button, enabled, true, label) } else { egui::WidgetInfo::labeled(egui::Role::Button, enabled, label) });
     let over = response.hovered() || response.has_focus();
-    if over || on { ui.painter().circle_filled(rect.center(), size / 2.0, if on { p.tint } else { p.raised }); }
-    icon::paint(ui.painter(), icon::within(rect, (size * 0.6).min(24.0)), icon, if on { p.accent } else if over { touched } else { usual });
+    if over && enabled { ui.painter().circle_filled(rect.center(), size / 2.0, p.raised); }
+    icon::paint(ui.painter(), icon::within(rect, (size * 0.75).round()), icon, if !enabled { p.faint } else if on { p.accent } else if over { touched } else { usual });
     response.on_hover_text(label)
 }
 
 /// A row of a menu or list, with an icon in front.
 fn item(ui: &mut Ui, icon: Icon, label: &str, color: Color32) -> egui::Response {
-    let button = egui::Button::new(RichText::new(label).family(egui::FontFamily::Proportional).color(color)).frame_when_inactive(false).with_class(theme::ROW).with_class(theme::ICON);
-    let response = ui.add(button);
-    icon::paint(ui.painter(), icon::before(response.rect), icon, if color == palette(ui.ctx()).text { palette(ui.ctx()).muted } else { color });
+    tight(ui);
+    let p = palette(ui.ctx());
+    let color = if ui.is_enabled() { color } else { p.faint };
+    let response = ui.add(egui::Button::new(RichText::new(label).family(theme::medium_family()).color(color)).frame_when_inactive(false).min_size(vec2(across(ui), 40.0)).with_class(theme::ROW).with_class(theme::ICON));
+    icon::paint(ui.painter(), icon::before(response.rect), icon, if color == p.text { p.muted } else { color });
     response
 }
 
@@ -852,11 +549,10 @@ fn around(presence: &Presence) -> String {
 }
 
 /// Says that somebody's keys were compared.
-fn trusted(ui: &mut Ui, size: f32) {
-    let p = palette(ui.ctx());
-    let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
+fn mark_trusted(ui: &Ui, rect: Rect, id: egui::Id) {
+    icon::badge(ui.painter(), rect, palette(ui.ctx()).good);
+    let response = ui.interact(rect, id.with("trusted"), Sense::hover());
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, t("Verified person")));
-    icon::badge(ui.painter(), rect, p.good, p.page);
     response.on_hover_text(t("You verified this person's keys."));
 }
 
@@ -868,7 +564,7 @@ fn lasted(ms: u64) -> String {
 
 /// A page of a dialog, in the list at its side.
 fn tab(ui: &mut Ui, icon: Icon, label: &str, open: bool) -> bool {
-    let button = egui::Button::selectable(open, RichText::new(label).family(egui::FontFamily::Proportional)).min_size(vec2(200.0, 40.0)).with_class(theme::TAB).with_class(theme::ICON);
+    let button = egui::Button::selectable(open, RichText::new(label).family(theme::medium_family())).min_size(vec2(200.0, 40.0)).with_class(theme::TAB).with_class(theme::ICON);
     let response = ui.add(button);
     let p = palette(ui.ctx());
     icon::paint(ui.painter(), icon::before(response.rect), icon, if open { p.text } else { p.muted });
@@ -885,98 +581,9 @@ fn search_field(ui: &mut Ui, text: &mut String, hint: &str, id: Option<egui::Id>
     response
 }
 
-/// The first few people of the room and how many there are.
-fn face_pile(ui: &mut Ui, room: &RoomRow, state: &State, on: bool, pics: &mut Pictures) -> egui::Response {
-    let p = palette(ui.ctx());
-    let faces: Vec<&MemberRow> = state.members.iter().filter(|m| !m.invited).take(3).collect();
-    let color = if on { p.accent } else { p.muted };
-    let count = ui.painter().layout_no_wrap(room.members.to_string(), FontId::new(13.0, theme::bold_family()), color);
-    let pile = if faces.is_empty() { 0.0 } else { 20.0 + 14.0 * (faces.len() - 1) as f32 };
-    let (rect, response) = ui.allocate_exact_size(vec2(pile + count.size().x + 22.0, 32.0), Sense::click());
-    let label = format!("{} {}", t("People"), room.members);
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &label));
-    let fill = if on { p.tint } else if response.hovered() || response.has_focus() { p.raised } else { p.page };
-    ui.painter().rect_filled(rect, 16, fill);
-    for (i, m) in faces.iter().enumerate() {
-        let at = egui::pos2(rect.left() + 17.0 + 14.0 * i as f32, rect.center().y);
-        ui.painter().circle_filled(at, 11.5, fill);
-        paint_avatar(ui, Rect::from_center_size(at, vec2(20.0, 20.0)), &m.user_id, &m.name, m.avatar.as_deref(), pics);
-    }
-    ui.painter().galley(egui::pos2(rect.right() - 8.0 - count.size().x, rect.center().y - count.size().y / 2.0), count, color);
-    response.on_hover_text(label)
-}
-
 /// Something next to the conversation, or in its place.
 fn aside(ui: &mut Ui, alone: bool, panel: Panel, frame: Frame, add: impl FnOnce(&mut Ui)) {
     if alone { CentralPanel::default().frame(frame).show(ui, add); } else { panel.frame(frame).show(ui, add); }
-}
-
-const INVITED: &str = "invited";
-const FAVOURITES: &str = "favourites";
-const LATER: &str = "later";
-
-/// The sections of the list from top to bottom, as far as they are wanted.
-fn sections(state: &State) -> Vec<&str> {
-    let sections = &state.common.sections;
-    let own = sections.order.iter().map(String::as_str).filter(|tag| if sections.shown { sections.people || *tag != Sections::PEOPLE } else { *tag == Sections::CHATS });
-    [INVITED, FAVOURITES].into_iter().chain(own).chain([LATER]).collect()
-}
-
-fn section<'a>(state: &'a State, room: &RoomRow, all: &[&'a str]) -> usize {
-    let tag = if room.membership == Membership::Invited { INVITED } else if room.favourite { FAVOURITES } else if room.low_priority { LATER }
-        else if let Some(tag) = state.tags.get(&room.id).filter(|tag| all.contains(&tag.as_str())) { tag }
-        else if room.direct && all.contains(&Sections::PEOPLE) { Sections::PEOPLE } else { Sections::CHATS };
-    all.iter().position(|t| *t == tag).unwrap_or(0)
-}
-
-fn visible<'a>(state: &'a State, space: Option<&str>, search: &str, filter: Filter) -> Vec<&'a RoomRow> {
-    use crate::settings::Order;
-    let search = search.trim().to_lowercase();
-    let children: Option<std::collections::HashSet<&String>> = space.map(|id| state.space_children.get(id).into_iter().flatten().collect());
-    let elsewhere: std::collections::HashSet<&String> = if state.settings.home_all { Default::default() } else { state.space_children.values().flatten().collect() };
-    let mut rooms: Vec<_> = state.rooms.iter().filter(|r| {
-        (!r.is_space || r.membership == Membership::Invited)
-            && children.as_ref().is_none_or(|c| c.contains(&r.id))
-            && (space.is_some() || state.settings.home_all || r.direct || r.favourite || !elsewhere.contains(&r.id))
-            && !(r.membership == Membership::Invited && r.inviter.as_ref().is_some_and(|i| state.common.banned.iter().any(|b| b.hides(i))))
-            && (search.is_empty() || r.name.to_lowercase().contains(&search))
-            && match filter {
-                Filter::All => true,
-                Filter::Unread => r.unread > 0 || r.marked_unread,
-                Filter::People => r.direct,
-                Filter::Rooms => !r.direct,
-                Filter::Favourites => r.favourite,
-                Filter::Invites => r.membership == Membership::Invited,
-            }
-    }).collect();
-    let all = sections(state);
-    // Stable, so rooms stay in order of recency inside each group.
-    match state.settings.order {
-        Order::Activity => rooms.sort_by_key(|r| section(state, r, &all)),
-        Order::Alphabet => rooms.sort_by_cached_key(|r| (section(state, r, &all), r.name.to_lowercase())),
-        Order::Unread => rooms.sort_by_key(|r| (section(state, r, &all), if !r.in_call.is_empty() { 0 } else if r.mentions > 0 { 1 } else if r.muted { 5 } else if r.unread > 0 { 2 } else if r.marked_unread { 3 } else { 4 })),
-    }
-    rooms
-}
-
-/// A line of the room list.
-#[derive(Clone, Copy)]
-enum Entry<'a> { Heading { tag: &'a str, rooms: usize, unread: usize }, Room(&'a RoomRow) }
-
-/// Puts a heading above each section, unless there is only one.
-fn grouped<'a>(state: &'a State, rooms: Vec<&'a RoomRow>) -> Vec<Entry<'a>> {
-    let all = sections(state);
-    let mut groups: Vec<Vec<&RoomRow>> = vec![Vec::new(); all.len()];
-    for room in rooms { groups[section(state, room, &all)].push(room); }
-    let own = |tag: &str| state.common.sections.known.iter().any(|s| s.tag == tag);
-    if !state.common.sections.shown || all.iter().zip(&groups).all(|(tag, g)| *tag == Sections::CHATS || (g.is_empty() && !own(tag))) { return groups.into_iter().flatten().map(Entry::Room).collect(); }
-    let mut out = Vec::new();
-    for (tag, group) in all.into_iter().zip(groups) {
-        if group.is_empty() && !own(tag) { continue; }
-        out.push(Entry::Heading { tag, rooms: group.len(), unread: group.iter().filter(|r| !r.muted && (r.unread > 0 || r.marked_unread || r.membership == Membership::Invited)).count() });
-        if !state.settings.closed.contains(tag) { out.extend(group.into_iter().map(Entry::Room)); }
-    }
-    out
 }
 
 /// The button for what most people want to do here.
@@ -1129,7 +736,7 @@ fn line(ui: &Ui, at: egui::Pos2, width: f32, text: &str, font: FontId, color: Co
 /// A line across the conversation with words in the middle.
 fn divider(ui: &mut Ui, text: &str, color: Color32) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
-    let galley = ui.painter().layout_no_wrap(text.into(), FontId::new(14.0, theme::bold_family()), color);
+    let galley = ui.painter().layout_no_wrap(text.into(), FontId::proportional(15.0), color);
     let half = galley.size().x / 2.0 + 16.0;
     let line = Stroke::new(1.0, palette(ui.ctx()).line);
     for range in [rect.left() + 16.0..=rect.center().x - half, rect.center().x + half..=rect.right()] { ui.painter().hline(range, rect.center().y, line); }
@@ -1157,6 +764,16 @@ fn local(ms: u64) -> Option<chrono::DateTime<chrono::FixedOffset>> {
 fn hours() -> &'static str { if CLOCK_24H.load(Ordering::Relaxed) { "%H:%M" } else { "%-I:%M %p" } }
 fn clock(ms: u64) -> String { local(ms).map(|t| t.format(hours()).to_string()).unwrap_or_default() }
 fn day(ms: u64) -> String { local(ms).map(|t| t.format_localized("%A, %-d %B %Y", i18n::locale()).to_string()).unwrap_or_default() }
+/// A day above its messages. The last two have names of their own.
+fn day_name(ms: u64) -> String {
+    let (Some(then), Some(now)) = (local(ms), local(now_ms())) else { return String::new() };
+    match (now.date_naive() - then.date_naive()).num_days() {
+        0 => t("Today").into(),
+        1 => t("Yesterday").into(),
+        2..=6 => then.format_localized("%A", i18n::locale()).to_string(),
+        _ => then.format_localized("%a, %-d %b %Y", i18n::locale()).to_string(),
+    }
+}
 fn when(ms: u64) -> String { local(ms).map(|t| t.format_localized(if Some(t.date_naive()) == local(now_ms()).map(|n| n.date_naive()) { hours() } else { "%-d %b" }, i18n::locale()).to_string()).unwrap_or_default() }
 fn size(bytes: u64) -> String { match bytes { 0..1_000 => format!("{bytes} B"), 1_000..1_000_000 => format!("{} kB", bytes / 1_000), _ => format!("{:.1} MB", bytes as f64 / 1e6) } }
 fn typing(names: &[String]) -> String { match names { [a] => tf("{} is typing…", &[a]), [a, b] => tf("{} and {} are typing…", &[a, b]), [a, rest @ ..] => tf("{} and {} others are typing…", &[a, &rest.len().to_string()]), [] => String::new() } }
@@ -1165,7 +782,7 @@ fn modal(ui: &Ui, name: &str) -> egui::Modal { egui::Modal::new(egui::Id::unique
 
 #[cfg(test)]
 mod tests {
-    use super::{*, call::grid, message::vote};
+    use super::{*, call::grid, message::vote, rooms::{Entry, grouped}};
 
     fn room(name: &str) -> RoomRow { RoomRow { id: format!("!{name}:x"), name: name.into(), ..RoomRow::default() } }
 
@@ -1177,19 +794,18 @@ mod tests {
         state.rooms[3].membership = Membership::Invited;
         state.rooms[4].is_space = true;
         state.space_children.insert("!Space:x".into(), vec!["!Quiet:x".into()]);
-        let names = |space, search, filter| visible(&state, space, search, filter).iter().map(|r| r.name.clone()).collect::<Vec<_>>();
-        assert_eq!(names(None, "", Filter::All), ["Invite", "Starred", "Recent", "Quiet"]);
-        assert_eq!(grouped(&state, visible(&state, None, "", Filter::All)).len(), 8);
-        assert_eq!(names(Some("!Space:x"), "", Filter::All), ["Quiet"]);
-        assert_eq!(names(None, "STAR", Filter::All), ["Starred"]);
-        assert_eq!(names(None, "", Filter::Invites), ["Invite"]);
+        let names = |space, filter| visible(&state, space, filter).iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(None, Filter::All), ["Starred", "Invite", "Recent", "Quiet"]);
+        assert_eq!(grouped(&state, visible(&state, None, Filter::All)).len(), 7);
+        assert_eq!(names(Some("!Space:x"), Filter::All), ["Quiet"]);
+        assert_eq!(names(None, Filter::Invites), ["Invite"]);
     }
 
     #[test]
     fn rooms_go_into_their_sections() {
         let mut state = State { rooms: vec![room("b"), room("a"), room("Friend"), room("work")], ..State::default() };
         state.rooms[2].direct = true;
-        let show = |state: &State| grouped(state, visible(state, None, "", Filter::All)).iter().map(|e| match e { Entry::Heading { tag, rooms, .. } => format!("{tag} {rooms}"), Entry::Room(r) => r.name.clone() }).collect::<Vec<_>>();
+        let show = |state: &State| grouped(state, visible(state, None, Filter::All)).iter().map(|e| match e { Entry::Heading { tag, rooms, .. } => format!("{tag} {rooms}"), Entry::Room(r) => r.name.clone() }).collect::<Vec<_>>();
         let people = format!("{} 1", Sections::PEOPLE);
         assert_eq!(show(&state), [people.as_str(), "Friend", "chats 3", "b", "a", "work"]);
         state.common.sections.known = vec![Section { tag: "s1".into(), name: "Job".into() }, Section { tag: "s2".into(), name: "Empty".into() }];
@@ -1210,11 +826,13 @@ mod tests {
     #[test]
     fn call_tiles_fill_the_area_without_overlap() {
         let area = Rect::from_min_size(egui::pos2(0.0, 0.0), vec2(800.0, 400.0));
-        for count in 0..=9 {
+        for count in 0..=30 {
             let tiles = grid(area, count);
             assert_eq!(tiles.len(), count);
             for (i, a) in tiles.iter().enumerate() {
-                assert!(area.expand(0.5).contains_rect(*a));
+                // Many of them go on below, where one scrolls to.
+                assert!(a.left() > -0.5 && a.right() < 800.5 && a.width() > 100.0, "{count}: {a}");
+                assert!(count > 4 || area.expand(0.5).contains_rect(*a), "{count}: {a}");
                 assert!(tiles[..i].iter().all(|b| !a.shrink(1.0).intersects(*b)));
             }
         }

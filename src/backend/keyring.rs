@@ -2,6 +2,9 @@
 #[cfg(not(windows))] pub use linux::*;
 #[cfg(windows)] pub use windows::*;
 
+/// Another computer couldn't open what a portable copy left in the keyring of this one.
+fn off() -> bool { std::env::var_os("TESSERA_NO_KEYRING").is_some() || crate::profiles::portable().is_some() }
+
 #[cfg(not(windows))]
 mod linux {
     use anyhow::{Context, Result, bail};
@@ -10,7 +13,7 @@ mod linux {
 
     /// The library runs its own executor, so it gets a thread without ours.
     fn apart<T: Send>(work: impl FnOnce() -> Result<T> + Send) -> Result<T> {
-        if std::env::var_os("TESSERA_NO_KEYRING").is_some() { bail!("turned off"); }
+        if super::off() { bail!("turned off"); }
         std::thread::scope(|s| s.spawn(work).join().map_err(|_| anyhow::anyhow!("the keyring failed"))?)
     }
 
@@ -51,7 +54,7 @@ mod windows {
 
     /// Windows takes 2.5 KB at most. What is larger goes into the private file, as without a keyring.
     fn entry(name: &str) -> Result<keyring::Entry> {
-        if std::env::var_os("TESSERA_NO_KEYRING").is_some() { bail!("turned off"); }
+        if super::off() { bail!("turned off"); }
         Ok(keyring::Entry::new("Tessera", name)?)
     }
 

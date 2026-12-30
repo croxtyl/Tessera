@@ -4,27 +4,28 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 #[derive(Clone, Copy)]
 pub struct Palette {
-    pub rail: Color32, pub side: Color32, pub page: Color32, pub raised: Color32, pub hover: Color32, pub line: Color32, pub border: Color32,
-    pub text: Color32, pub muted: Color32, pub link: Color32, pub accent: Color32, pub on_accent: Color32, /** Behind things that are chosen or concern the user. */ pub tint: Color32,
-    pub alert: Color32, pub good: Color32,
+    pub rail: Color32, pub side: Color32, pub page: Color32, /** Chosen rows, and what buttons get when the pointer is there. */ pub raised: Color32, pub hover: Color32, pub line: Color32, pub border: Color32, /** Around what can be typed into or ticked. */ pub field: Color32,
+    pub text: Color32, pub muted: Color32, /** For what matters even less than muted text. */ pub faint: Color32, pub link: Color32, pub accent: Color32, pub on_accent: Color32, /** Behind things that are chosen or concern the user. */ pub tint: Color32,
+    pub alert: Color32, pub on_alert: Color32, /** Behind warnings. */ pub alarm: Color32, pub good: Color32, /** Behind hints, whose text has the colour of links. */ pub hint: Color32,
 }
 
 const fn c(hex: u32) -> Color32 { Color32::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8) }
 
+/// The colours of Compound, the design system of Element. Only what is green there is orange here.
 pub const DARK: Palette = Palette {
-    rail: c(0x101317), side: c(0x101317), page: c(0x101317), raised: c(0x22252b), hover: c(0x181b20), line: c(0x26282d), border: c(0x4a4f57),
-    text: c(0xebeef2), muted: c(0x9aa3ae), link: c(0x6ea6f7), accent: c(0xff9a3d), on_accent: c(0x101317), tint: c(0x35210f),
-    alert: c(0xff6460), good: c(0xff9a3d),
+    rail: c(0x101317), side: c(0x101317), page: c(0x101317), raised: c(0x26282d), hover: c(0x1d1f24), line: c(0x26282d), border: c(0x3c3f44), field: c(0x656c76),
+    text: c(0xebeef2), muted: c(0x808994), faint: c(0x656c76), link: c(0x7aacf4), accent: c(0xf6913d), on_accent: c(0x101317), tint: c(0x33190a),
+    alert: c(0xfd3e3c), on_alert: c(0x101317), alarm: c(0x3e0000), good: c(0xf6913d), hint: c(0x001e6f),
 };
 pub const LIGHT: Palette = Palette {
-    rail: c(0xffffff), side: c(0xffffff), page: c(0xffffff), raised: c(0xeceff3), hover: c(0xf5f7f9), line: c(0xe1e6ec), border: c(0xb9c0c8),
-    text: c(0x1b1d22), muted: c(0x595e67), link: c(0x0467dd), accent: c(0xc94f00), on_accent: c(0xffffff), tint: c(0xffefe0),
-    alert: c(0xd51928), good: c(0xc94f00),
+    rail: c(0xffffff), side: c(0xffffff), page: c(0xffffff), raised: c(0xe1e6ec), hover: c(0xf0f2f5), line: c(0xe1e6ec), border: c(0xbdc4cc), field: c(0x818a95),
+    text: c(0x1b1d22), muted: c(0x656d77), faint: c(0x818a95), link: c(0x064ab1), accent: c(0xc94f00), on_accent: c(0xffffff), tint: c(0xffefe4),
+    alert: c(0xd51928), on_alert: c(0xffffff), alarm: c(0xfff7f6), good: c(0xc94f00), hint: c(0xd8e7fe),
 };
 /// Backgrounds of avatars without a picture and the letter on them. The letter's colour is that of the name, too.
 const TILES: [[(Color32, Color32); 6]; 2] = [
-    [(c(0xdff3d0), c(0x3f6212)), (c(0xd5f2f7), c(0x0b6477)), (c(0xf9e3fa), c(0x93249b)), (c(0xe9e4ff), c(0x5a3fc0)), (c(0xffe1ec), c(0xb01255)), (c(0xffe6d2), c(0xa63e00))],
-    [(c(0x1b2e0c), c(0xa3d66b)), (c(0x07313b), c(0x56c7de)), (c(0x3d0f41), c(0xe58aeb)), (c(0x271c5a), c(0xa99bff)), (c(0x450a25), c(0xff85ae)), (c(0x46200a), c(0xffa061))],
+    [(c(0xe0f8d9), c(0x005f00)), (c(0xe3f5f8), c(0x00548c)), (c(0xfaeefb), c(0x822198)), (c(0xf1efff), c(0x5d26cd)), (c(0xffecf0), c(0x9f0850)), (c(0xffefe4), c(0x9b2200))],
+    [(c(0x002600), c(0x56c02c)), (c(0x001b4e), c(0x21bacd)), (c(0x37004e), c(0xd991de)), (c(0x22006a), c(0xad9cfe)), (c(0x450018), c(0xfe84a2)), (c(0x470000), c(0xf6913d))],
 ];
 
 /// The mark: its background and the two colours of its tiles, where these are and how large, as parts of its size.
@@ -56,10 +57,14 @@ pub fn read(json: &str) -> Option<(String, bool, Palette)> {
     put(&mut p.text, &["timeline-text-color"]);
     put(&mut p.muted, &["timeline-text-secondary-color"]);
     put(&mut p.hover, &["timeline-highlights-color"]);
+    put(&mut p.border, &["roomlist-separator-color"]);
     put(&mut p.raised, &["roomlist-highlights-color", "timeline-highlights-color"]);
     put(&mut p.line, &["roomlist-separator-color"]);
     p.good = p.accent;
     p.tint = p.page.lerp_to_gamma(p.accent, 0.16);
+    p.alarm = p.page.lerp_to_gamma(p.alert, 0.10);
+    p.hint = p.page.lerp_to_gamma(p.link, 0.16);
+    (p.field, p.faint) = (p.muted, p.muted);
     let light = |c: Color32| u32::from(c.r()) * 3 + u32::from(c.g()) * 6 + u32::from(c.b());
     p.on_accent = if light(p.accent) > 1_400 { c(0x101317) } else { c(0xffffff) };
     Some((theme["name"].as_str().unwrap_or("?").to_owned(), dark, p))
@@ -99,9 +104,10 @@ fn font_data(name: &str, weight: fontdb::Weight) -> Option<FontData> {
 
 /// The colours that stand for a person or room: for the background, and for text.
 pub fn tile(id: &str, dark: bool) -> (Color32, Color32) {
-    let hash = id.bytes().fold(17u32, |h, b| h.wrapping_mul(31).wrapping_add(b.into()));
+    // As Element does it, so everyone has the same colour in both.
+    let hash: usize = id.encode_utf16().map(usize::from).sum();
     let tiles = &TILES[usize::from(dark)];
-    tiles[hash as usize % tiles.len()]
+    tiles[hash % tiles.len()]
 }
 
 /// A button that is a row of a list, and one of the pages of a dialog. With [`ICON`] there is room for an icon in front of the text.
@@ -131,8 +137,8 @@ impl StyleProvider<ButtonStyle> for Shapes {
         look.align2 = Some(if row { egui::Align2::LEFT_CENTER } else { egui::Align2::CENTER_CENTER });
         if has(&egui::Button::CLASS_SELECTED) { look.frame.fill = p.raised; look.text_style.color = p.text; }
         if row {
-            look.frame.inner_margin = Margin { left: if has(ICON) { 42 } else { 12 }, right: 12, top: 7, bottom: 7 };
-            look.frame.corner_radius = CornerRadius::same(if has(TAB) { 99 } else { 6 });
+            look.frame.inner_margin = Margin { left: if has(ICON) { 46 } else { 14 }, right: 14, top: 9, bottom: 9 };
+            look.frame.corner_radius = CornerRadius::same(if has(TAB) { 99 } else { 0 });
             look.frame.stroke = Stroke::NONE;
         } else if has(&egui::Button::CLASS_SMALL) {
             look.frame.inner_margin.left -= 5;
@@ -146,6 +152,9 @@ impl StyleProvider<ButtonStyle> for Shapes {
 }
 
 pub fn bold_family() -> FontFamily { FontFamily::Name("bold".into()) }
+
+/// Between the usual text and bold.
+pub fn medium_family() -> FontFamily { FontFamily::Name("medium".into()) }
 
 /// The family for a reaction. The text font has a plain heart and a few other signs of its own, so for a real emoji
 /// the coloured font goes first. It also has digits, so it isn't for anything else.
@@ -188,9 +197,12 @@ fn fonts(ctx: &Context, own: &str) {
     // Bold is a family of its own: the same variable font at a heavier weight.
     let mut heavy = text.clone();
     heavy.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", 600.0)]);
+    let mut medium = text.clone();
+    medium.tweak.coords = egui::epaint::text::VariationCoords::new([(b"wght", 500.0)]);
     let own = (!own.is_empty()).then(|| Some((font_data(own, fontdb::Weight::NORMAL)?, font_data(own, fontdb::Weight::SEMIBOLD)?))).flatten();
     // What a chosen font lacks still comes from ours.
     fonts.font_data.insert("inter".into(), Arc::new(text.clone()));
+    if own.is_none() { fonts.font_data.insert("text-medium".into(), Arc::new(medium)); }
     let (text, heavy) = own.unwrap_or((text, heavy));
     fonts.font_data.insert("text".into(), Arc::new(text));
     fonts.font_data.insert("text-bold".into(), Arc::new(heavy));
@@ -207,11 +219,20 @@ fn fonts(ctx: &Context, own: &str) {
             family.push(name.into());
         }
     }
+    let family = family.clone();
     let mut faces = family.clone();
     if let Some(i) = faces.iter().position(|f| f == "emoji") { faces.swap(0, i); }
     let mut bold = family.clone();
     bold.insert(0, "text-bold".into());
     fonts.families.insert(bold_family(), bold);
+    let mut medium = family.clone();
+    if fonts.font_data.contains_key("text-medium") { medium.insert(0, "text-medium".into()); }
+    fonts.families.insert(medium_family(), medium);
+    // Shapes on a grid of their own, which must not be bent to that of the pixels.
+    let mut icons = FontData::from_static(include_bytes!("../../assets/icons.ttf"));
+    icons.tweak.hinting = Some(false);
+    fonts.font_data.insert("icons".into(), Arc::new(icons));
+    fonts.families.insert(super::icon::family(), vec!["icons".into()]);
     fonts.families.insert(FontFamily::Name("faces".into()), faces);
     ctx.set_fonts(fonts);
 }
@@ -235,6 +256,8 @@ pub fn install(ctx: &Context) {
         // As tall as a button, so labels next to one line up with it.
         s.spacing.interact_size.y = 32.0;
         s.spacing.icon_width = 18.0;
+        // Rows of menus run from edge to edge.
+        s.spacing.menu_margin = Margin::symmetric(0, 8);
     });
 }
 
@@ -242,10 +265,12 @@ fn visuals(ctx: &Context) {
     for (theme, p, mut v) in [(Theme::Dark, colours(true), Visuals::dark()), (Theme::Light, colours(false), Visuals::light())] {
         v.panel_fill = p.page;
         v.window_fill = p.page;
-        v.window_stroke = Stroke::new(1.0, p.line);
+        v.window_stroke = Stroke::new(1.0, p.border);
         v.window_corner_radius = CornerRadius::same(12);
-        v.menu_corner_radius = CornerRadius::same(8);
-        v.extreme_bg_color = p.raised;
+        v.menu_corner_radius = CornerRadius::same(12);
+        v.popup_shadow = egui::Shadow { offset: [0, 4], blur: 24, spread: 0, color: Color32::from_black_alpha(26) };
+        v.window_shadow = v.popup_shadow;
+        v.extreme_bg_color = p.hover;
         v.text_edit_bg_color = Some(p.page);
         v.hyperlink_color = p.link;
         v.selection.bg_fill = p.accent.gamma_multiply(0.35);
@@ -254,7 +279,7 @@ fn visuals(ctx: &Context) {
         for w in [&mut v.widgets.noninteractive, &mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
             w.corner_radius = CornerRadius::same(99);
             w.expansion = 0.0;
-            w.weak_bg_fill = p.raised;
+            w.weak_bg_fill = p.hover;
             w.bg_stroke = Stroke::new(1.0, p.border);
         }
         v.widgets.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
@@ -267,6 +292,8 @@ fn visuals(ctx: &Context) {
         v.widgets.inactive.fg_stroke = Stroke::new(2.0, p.accent);
         v.widgets.hovered.fg_stroke = Stroke::new(2.0, p.accent);
         v.widgets.active.fg_stroke.color = p.text;
+        // Each blink would draw the whole window anew, twice a second for as long as it is in use.
+        v.text_cursor.blink = false;
         ctx.set_visuals_of(theme, v);
     }
 }

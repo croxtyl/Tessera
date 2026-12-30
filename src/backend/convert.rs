@@ -43,8 +43,9 @@ fn message(key: String, e: &EventTimelineItem, me: &UserId) -> Message {
     };
     let effect = match (&body, content.as_message()) { (Body::Text { plain, .. }, Some(m)) => effect(m.msgtype().msgtype(), plain), _ => None };
     let link = match &body { Body::Text { plain, .. } => first_link(plain), _ => None };
+    let note = note(content, e.sender(), &sender_name, sender_avatar.as_deref());
     Message {
-        key, link,
+        key, link, note,
         event_id: e.event_id().map(ToString::to_string),
         body, sort, effect,
         sender: e.sender().to_string(),
@@ -81,6 +82,39 @@ fn message(key: String, e: &EventTimelineItem, me: &UserId) -> Message {
 
 /// Changes that everybody is told about. Others only show up for developers.
 const KNOWN: [&str; 8] = ["m.room.name", "m.room.topic", "m.room.avatar", "m.room.create", "m.room.encryption", "m.room.pinned_events", "m.room.power_levels", "m.room.tombstone"];
+
+fn note(content: &TimelineItemContent, sender: &UserId, name: &str, avatar: Option<&str>) -> Option<Box<Note>> {
+    let own = |change| Note { change, user: sender.to_string(), name: name.to_owned(), avatar: avatar.map(str::to_owned) };
+    Some(Box::new(match content {
+        TimelineItemContent::MembershipChange(c) => Note {
+            change: match c.change() {
+                Some(MembershipChange::Joined | MembershipChange::InvitationAccepted) => Change::Joined,
+                Some(MembershipChange::Left) => Change::Left,
+                Some(MembershipChange::Invited) => Change::Invited,
+                Some(MembershipChange::InvitationRejected) => Change::Declined,
+                Some(MembershipChange::InvitationRevoked) => Change::Withdrawn,
+                Some(MembershipChange::Knocked) => Change::Asked,
+                Some(MembershipChange::KnockAccepted) => Change::LetIn,
+                Some(MembershipChange::KnockRetracted) => Change::Retracted,
+                Some(MembershipChange::KnockDenied) => Change::Denied,
+                Some(MembershipChange::Banned | MembershipChange::KickedAndBanned) => Change::Banned,
+                Some(MembershipChange::Unbanned) => Change::Unbanned,
+                Some(MembershipChange::Kicked) => Change::Removed,
+                _ => Change::Nothing,
+            },
+            user: c.user_id().to_string(), name: c.display_name().unwrap_or_else(|| c.user_id().to_string()), avatar: c.avatar_url().map(|u| u.to_string()),
+        },
+        TimelineItemContent::ProfileChange(c) => own(if c.displayname_change().is_some() { Change::Name } else { Change::Picture }),
+        TimelineItemContent::OtherState(s) => own(match s.content().event_type().to_string().as_str() {
+            "m.room.create" => Change::Created,
+            "m.room.pinned_events" => Change::Pins,
+            kind if KNOWN.contains(&kind) => Change::Setup,
+            _ => Change::Hidden,
+        }),
+        TimelineItemContent::MsgLike(m) if matches!(m.kind, MsgLikeKind::Other(_)) => own(Change::Hidden),
+        _ => return None,
+    }))
+}
 
 /// Element names these in the kind of the message, or takes them from what is written.
 fn effect(kind: &str, text: &str) -> Option<Effect> {

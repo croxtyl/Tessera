@@ -8,7 +8,11 @@ pub(super) enum Tab { #[default] General, Access, Permissions, Moderation, Notif
 #[derive(Default)]
 pub(super) struct Page { pub tab: Tab, room: String, name: String, topic: String, alias: String, server: String, version: String, widget: (String, String), sure: bool }
 
-pub(super) fn levels() -> [(Notify, &'static str); 3] { [(Notify::All, t("Every message")), (Notify::Mentions, t("Mentions and keywords")), (Notify::Nothing, t("Nothing"))] }
+/// How much a room may notify. Without a choice of its own it does what the account's settings say.
+pub(super) fn levels() -> [(Option<Notify>, &'static str); 4] { [(None, t("Match default setting")), (Some(Notify::All), t("All messages")), (Some(Notify::Mentions), t("Mentions and keywords")), (Some(Notify::Nothing), t("Mute room"))] }
+
+/// The level a room has now.
+pub(super) fn level(room: &RoomRow) -> Option<Notify> { room.notify.or(room.muted.then_some(Notify::Nothing)) }
 
 impl Interface {
     pub(super) fn room_settings(&mut self, room: &RoomRow, _: &State, tab: Tab, out: &mut Vec<Command>) {
@@ -24,16 +28,16 @@ impl Interface {
         let details = Some(&state.details).filter(|d| d.room == room.id);
         let act = |action: Action| Command::Room { room: room.id.clone(), action };
         let allowed = |name: &str| details.is_some_and(|d| d.mine >= d.levels.get(name).copied().unwrap_or(50));
-        ui.horizontal(|ui| {
-            ui.heading(if room.is_space { t("Space settings") } else { t("Room settings") });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| if icon_button(ui, Icon::Close, t("Close"), 32.0).clicked() { *done = true; });
-        });
+        ui.horizontal(|ui| ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if side::shut(ui, Icon::Close, t("Close")) { *done = true; }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| ui.add(egui::Label::new(RichText::new(format!("{} - {}", if room.is_space { t("Space settings") } else { t("Room Settings") }, bidi::line(&room.name))).size(24.0).family(theme::bold_family())).truncate()));
+        }));
         ui.add_space(8.0);
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(vec2(200.0, 0.0), Layout::top_down_justified(Align::Min), |ui| {
                 ui.set_width(200.0);
                 ui.spacing_mut().item_spacing.y = 2.0;
-                for (choice, icon, name) in [(Tab::General, Icon::Settings, t("General")), (Tab::Access, Icon::Lock, t("Access")), (Tab::Permissions, Icon::People, t("Permissions")), (Tab::Moderation, Icon::Shield, t("Moderation")), (Tab::Notifications, Icon::Bell, t("Notifications")), (Tab::Widgets, Icon::Widget, t("Widgets")), (Tab::Advanced, Icon::More, t("Advanced"))] {
+                for (choice, icon, name) in [(Tab::General, Icon::Settings, t("General")), (Tab::Access, Icon::Lock, t("Security & Privacy")), (Tab::Permissions, Icon::People, t("Roles & Permissions")), (Tab::Moderation, Icon::Shield, t("Moderation")), (Tab::Notifications, Icon::Bell, t("Notifications")), (Tab::Widgets, Icon::Extensions, t("Extensions")), (Tab::Advanced, Icon::More, t("Advanced"))] {
                     if tab(ui, icon, name, page.tab == choice) { page.tab = choice; page.sure = false; }
                 }
             });
@@ -64,30 +68,30 @@ impl Interface {
                             if !spaces.is_empty() { ui.label(RichText::new(t("Spaces")).small().color(p.muted)); }
                             for space in spaces {
                                 let mut on = state.space_children.get(&space.id).is_some_and(|c| c.contains(&room.id));
-                                if ui.checkbox(&mut on, &space.name).changed() { out.push(act(Action::PutInSpace { space: space.id.clone(), on })); }
+                                if switch(ui, &mut on, &space.name, "").changed() { out.push(act(Action::PutInSpace { space: space.id.clone(), on })); }
                             }
                             ui.separator();
                             if ui.button(RichText::new(t("Leave room")).color(p.alert)).clicked() { *dialog = Dialog::Leave(room.id.clone()); *done = true; }
                         }
                         Tab::Access => {
-                            ui.strong(t("Who can join"));
+                            headline(ui, t("Who can join"));
                             let may = allowed("m.room.join_rules");
                             for (rule, name) in [("invite", t("Only people who are invited")), ("knock", t("Anyone can ask to join")), ("restricted", t("Members of its spaces")), ("public", t("Anyone"))] {
                                 if ui.add_enabled(may && (rule != "restricted" || !d.parents.is_empty()), egui::RadioButton::new(d.join == rule, name)).clicked() { out.push(act(Action::SetJoin(rule.into()))); }
                             }
                             if room.encrypted && d.join == "public" { ui.label(RichText::new(t("Anyone can join and read, so encryption protects little here.")).small().color(p.muted)); }
                             ui.add_space(8.0);
-                            ui.strong(t("Who can read earlier messages"));
+                            headline(ui, t("Who can read earlier messages"));
                             for (rule, name) in [("shared", t("Members, from the beginning")), ("invited", t("Members, since they were invited")), ("joined", t("Members, since they joined")), ("world_readable", t("Anyone, without joining"))] {
                                 if ui.add_enabled(allowed("m.room.history_visibility"), egui::RadioButton::new(d.history == rule, name)).clicked() { out.push(act(Action::SetHistory(rule.into()))); }
                             }
                             ui.add_space(8.0);
                             let mut guests = d.guests;
-                            if ui.add_enabled(allowed("m.room.guest_access"), egui::Checkbox::new(&mut guests, t("Guests can join"))).changed() { out.push(act(Action::SetGuests(guests))); }
+                            if ui.add_enabled_ui(allowed("m.room.guest_access"), |ui| switch(ui, &mut guests, t("Guests can join"), "")).inner.changed() { out.push(act(Action::SetGuests(guests))); }
                             let mut published = d.published;
-                            if ui.add_enabled(allowed("m.room.canonical_alias"), egui::Checkbox::new(&mut published, t("List in the public directory"))).changed() { out.push(act(Action::Publish(published))); }
+                            if ui.add_enabled_ui(allowed("m.room.canonical_alias"), |ui| switch(ui, &mut published, t("List in the public directory"), "")).inner.changed() { out.push(act(Action::Publish(published))); }
                             ui.add_space(8.0);
-                            ui.strong(t("Addresses"));
+                            headline(ui, t("Addresses"));
                             for alias in &d.aliases { ui.horizontal(|ui| {
                                 if ui.radio(d.main_alias.as_ref() == Some(alias), alias).on_hover_text(t("Main address")).clicked() { out.push(act(Action::MainAlias(Some(alias.clone())))); }
                                 if ui.small_button(t("Remove")).clicked() { out.push(act(Action::RemoveAlias(alias.clone()))); }
@@ -99,7 +103,7 @@ impl Interface {
                             ui.add_space(8.0);
                             if room.encrypted { ui.colored_label(p.good, t("Messages are end-to-end encrypted.")); }
                             else if !room.is_space {
-                                ui.checkbox(&mut page.sure, t("I understand that encryption can't be turned off again"));
+                                switch(ui, &mut page.sure, t("I understand that encryption can't be turned off again"), "");
                                 if ui.add_enabled(page.sure && allowed("m.room.encryption"), egui::Button::new(t("Turn on encryption"))).clicked() { out.push(act(Action::Encrypt)); }
                             }
                         }
@@ -119,22 +123,20 @@ impl Interface {
                             if ui.add_enabled(may, egui::Button::new(t("Let everyone join calls"))).clicked() { out.push(Command::AllowCalls(room.id.clone())); }
                         }
                         Tab::Moderation => {
-                            ui.strong(t("Waiting to be let in"));
+                            headline(ui, t("Waiting to be let in"));
                             if d.knocking.is_empty() { ui.label(RichText::new(t("Nobody")).color(p.muted)); }
                             for m in &d.knocking { ui.horizontal(|ui| {
                                 ui.label(&m.name).on_hover_text(&m.user_id);
                                 if ui.button(t("Let in")).clicked() { out.push(act(Action::LetIn(m.user_id.clone()))); }
                                 if ui.button(t("Turn away")).clicked() { out.push(Command::Kick { room: room.id.clone(), user: m.user_id.clone(), reason: String::new() }); }
                             }); }
-                            ui.separator();
-                            ui.strong(t("Banned"));
+                            headline(ui, t("Banned"));
                             if d.banned.is_empty() { ui.label(RichText::new(t("Nobody")).color(p.muted)); }
                             for m in &d.banned { ui.horizontal(|ui| {
                                 ui.label(&m.name).on_hover_text(&m.user_id);
                                 if ui.add_enabled(allowed("ban"), egui::Button::new(t("Lift ban"))).clicked() { out.push(act(Action::Unban(m.user_id.clone()))); }
                             }); }
-                            ui.separator();
-                            ui.strong(t("Blocked servers"));
+                            headline(ui, t("Blocked servers"));
                             for name in &d.blocked_servers { ui.horizontal(|ui| { ui.label(name); if ui.small_button(t("Unblock")).clicked() { out.push(act(Action::BlockServer { name: name.clone(), on: false })); } }); }
                             ui.horizontal(|ui| {
                                 ui.add(TextEdit::singleline(&mut page.server).hint_text("example.org").desired_width(260.0));
@@ -142,8 +144,12 @@ impl Interface {
                             });
                         }
                         Tab::Notifications => {
-                            ui.strong(t("Notify me about"));
-                            for (level, label) in levels() { if ui.radio(room.notify == Some(level), label).clicked() { out.push(Command::SetNotify { room: room.id.clone(), level }); } }
+                            headline(ui, t("Notify me about"));
+                            ui.spacing_mut().item_spacing.y = 0.0;
+                            for (choice, label, more) in [(None, t("Match default setting"), t("Get notifications as set up in your settings")), (Some(Notify::All), t("All messages"), t("Get notified for every message")), (Some(Notify::Mentions), t("Mentions and keywords"), t("Get notified only with mentions and keywords as set up in your settings")), (Some(Notify::Nothing), t("Mute room"), t("You won't get any notifications"))] {
+                                if ui.radio(level(room) == choice, label).clicked() { out.push(Command::SetNotify { room: room.id.clone(), level: choice }); }
+                                Frame::new().inner_margin(Margin { left: 22, right: 0, top: 0, bottom: 10 }).show(ui, |ui| ui.add(egui::Label::new(RichText::new(more).size(13.0).color(p.muted)).wrap()));
+                            }
                         }
                         Tab::Widgets => {
                             ui.label(RichText::new(t("Widgets are web pages that the room shares. They open in a window of their own.")).color(p.muted));
@@ -162,7 +168,7 @@ impl Interface {
                         }
                         Tab::Advanced => {
                             if let Some(ms) = d.keep_ms { ui.label(tf("Messages are kept for {} days.", &[&(ms / 86_400_000).max(1).to_string()])); }
-                            if !d.bridges.is_empty() { ui.strong(t("Connected networks")); }
+                            if !d.bridges.is_empty() { headline(ui, t("Connected networks")); }
                             for [network, channel, bot] in &d.bridges { ui.label(format!("{network}: {channel}")).on_hover_text(tf("Connected by {}", &[bot])); }
                             if !d.bridges.is_empty() { ui.separator(); }
                             for (label, value) in [(t("Room ID"), &room.id), (t("Room version"), &d.version)] { ui.horizontal(|ui| { ui.label(RichText::new(label).color(p.muted)); ui.add(egui::Label::new(value).selectable(true)); }); }

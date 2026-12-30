@@ -8831,6 +8831,7 @@ dependencies = [
  "sha2 0.10.9",
  "spellbook",
  "sys-locale",
+ "tessera-backdrop",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -8845,6 +8846,14 @@ dependencies = [
  "windows-sys 0.101.0",
  "winresource",
  "zbus 6.9.0",
+]
+
+[[package]]
+name = "tessera-backdrop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "image",
 ]
 
 [[package]]

@@ -9,12 +9,9 @@ There's no such command. Type // to send a message that starts with a slash.	Cet
 People have addresses like @name:server.	Les personnes ont des adresses comme @nom:serveur.
 [Spoiler]	[Divulgâcheur]
 Custom widget	Widget personnalisé
-In a call: {}	En appel : {}
 Mute	Couper le micro
 Unmute	Activer le micro
 Leave call	Quitter l'appel
-Stop camera	Couper la caméra
-Start camera	Activer la caméra
 Stop sharing	Arrêter le partage
 Share screen	Partager l'écran
 Lower hand	Baisser la main
@@ -25,9 +22,6 @@ Microphone	Micro
 Speaker	Haut-parleur
 Camera	Caméra
 Like the system	Comme le système
-Show everyone	Afficher tout le monde
-Focus on one	Mettre une personne en avant
-Show the conversation	Afficher la conversation
 Fill the window	Remplir la fenêtre
 Ringing…	Ça sonne…
 Connecting…	Connexion…
@@ -90,7 +84,6 @@ Leave	Quitter
 Delete this message?	Supprimer ce message ?
 It will be removed for everyone in the room.	Il sera retiré pour tout le monde dans le salon.
 Delete	Supprimer
-Open chat: {}	Ouvrir la discussion : {}
 Change this role?	Changer ce rôle ?
 {} becomes: {}	{} devient : {}
 Member	Membre
@@ -136,7 +129,6 @@ Choose where to save	Choisir l'emplacement
 Commands and shortcuts	Commandes et raccourcis
 Search messages	Rechercher des messages
 Settings	Paramètres
-Previous or next conversation	Conversation précédente ou suivante
 Edit your last message	Modifier votre dernier message
 New line	Nouvelle ligne
 Developer tools	Outils de développement
@@ -168,10 +160,8 @@ Flags	Drapeaux
 Search emoji	Chercher un émoji
 No emoji found	Aucun émoji trouvé
 Recent	Récents
-You're reading older messages.	Vous lisez d'anciens messages.
 Go to the newest	Aller aux plus récents
 Load older messages	Charger les messages précédents
-This is where the conversation begins	La conversation commence ici
 New	Nouveau
 Load newer messages	Charger les messages suivants
 Reply to an earlier message	Réponse à un message précédent
@@ -228,29 +218,21 @@ Signing in…	Connexion…
 Sign in	Se connecter
 Dismiss	Masquer
 You're offline. Messages will be sent when the connection returns.	Vous êtes hors ligne. Les messages partiront au retour de la connexion.
-Pick a conversation to start reading	Choisissez une conversation pour commencer
 You've been invited to this room.	Vous êtes invité dans ce salon.
 Accept	Accepter
 Take back the request	Retirer la demande
 Thread	Fil
-Direct message	Message direct
 Room	Salon
-Browse public rooms	Parcourir les salons publics
 Join by address	Rejoindre par adresse
 Unread	Non lus
 Rooms	Salons
 Invites	Invitations
 In call: {}	En appel : {}
-Remove from favourites	Retirer des favoris
-Add to favourites	Ajouter aux favoris
-Normal priority	Priorité normale
 Low priority	Priorité basse
-Clear unread mark	Retirer la marque non lu
 Mark as unread	Marquer comme non lu
 Notify me about	Me prévenir pour
 Pinned messages	Messages épinglés
 Threads	Fils
-Join call ({})	Rejoindre l'appel ({})
 Direct call	Appel direct
 Connects the two of you without a call server. Works with older apps.	Vous relie tous les deux sans serveur d'appel. Fonctionne avec les anciennes applications.
 Not encrypted	Non chiffré
@@ -274,7 +256,6 @@ Sessions	Sessions
 Appearance	Apparence
 Notifications	Notifications
 Messages	Messages
-Voice and video	Voix et vidéo
 Security	Sécurité
 About	À propos
 Show notifications on this computer	Afficher les notifications sur cet ordinateur
@@ -324,19 +305,11 @@ Theme	Thème
 Dark	Sombre
 Light	Clair
 Size	Taille
-Language	Langue
-Compact layout	Affichage compact
 24-hour clock	Horloge sur 24 heures
 Show an icon in the tray and keep running when the window closes	Afficher une icône dans la barre et continuer à la fermeture de la fenêtre
-Start with the computer	Démarrer avec l'ordinateur
-Enter sends the message (otherwise Ctrl+Enter)	Entrée envoie le message (sinon Ctrl+Entrée)
-Format messages with Markdown	Mettre en forme avec Markdown
-Show when people join, leave or change something	Afficher les arrivées, départs et changements
 Load pictures automatically	Charger les images automatiquement
 Preview links	Aperçu des liens
 Preview links in encrypted rooms (tells your server about them)	Aperçu des liens dans les salons chiffrés (votre serveur les verra)
-Let others see what I've read	Montrer aux autres ce que j'ai lu
-Let others see when I'm typing	Montrer aux autres quand j'écris
 Check spelling	Vérifier l'orthographe
 No dictionaries are installed. Add a Hunspell dictionary, such as hunspell-en_us, with your package manager.	Aucun dictionnaire n'est installé. Ajoutez un dictionnaire Hunspell, comme hunspell-fr, avec votre gestionnaire de paquets.
 Not connected	Non connecté
@@ -414,15 +387,9 @@ Move to a newer version	Passer à une version plus récente
 Upgrade	Mettre à niveau
 Upgrading makes a new room and closes this one.	La mise à niveau crée un nouveau salon et ferme celui-ci.
 Use new encryption keys from now on	Utiliser de nouvelles clés dès maintenant
-Nothing is pinned. Pin a message from its menu to keep it here.	Rien n'est épinglé. Épinglez un message depuis son menu pour le garder ici.
-Show in conversation	Voir dans la conversation
-No threads yet. Start one from a message's menu.	Aucun fil pour l'instant. Commencez-en un depuis le menu d'un message.
 1 reply	1 réponse
 {} replies	{} réponses
-In all conversations	Dans toutes les conversations
 Searching…	Recherche…
-Nothing found for “{}”.	Aucun résultat pour « {} ».
-Find someone	Trouver quelqu'un
 Invited	Invité
 Mention	Mentionner
 Ignore	Ignorer
@@ -443,7 +410,6 @@ Describes what you're doing	Décrit ce que vous faites
 Sends the text without formatting	Envoie le texte sans mise en forme
 Sends the text as HTML	Envoie le texte en HTML
 Hides the text until it's clicked	Masque le texte jusqu'au clic
-Adds ¯\_(ツ)_/¯	Ajoute ¯\_(ツ)_/¯
 Adds (╯°□°)╯︵ ┻━┻	Ajoute (╯°□°)╯︵ ┻━┻
 Adds ┬──┬ ノ( ゜-゜ノ)	Ajoute ┬──┬ ノ( ゜-゜ノ)
 Adds ( ͡° ͜ʖ ͡°)	Ajoute ( ͡° ͜ʖ ͡°)
@@ -520,7 +486,6 @@ Earlier versions	Versions précédentes
 Show earlier versions	Afficher les versions précédentes
 Go on without verification	Continuer sans vérification
 Mute for me	Rendre muet pour moi
-Hear them again	Entendre à nouveau
 Hide my IP address in direct calls (goes through your server's relay)	Masquer mon adresse IP dans les appels directs (passe par le relais de votre serveur)
 Invitation	Invitation
 No	Non
@@ -657,11 +622,8 @@ Send an unencrypted message…	Envoyer un message non chiffré…
 <html>	<html>
 @person:server or server, * for anything	@personne:serveur ou serveur, * pour tout
 A picture…	Une image…
-A to Z	De A à Z
 Activity	Activité
-Add a colon after a name at the start	Ajouter deux-points après un nom au début
 Add a phone number	Ajouter un numéro de téléphone
-Add a theme	Ajouter un thème
 Add account	Ajouter un compte
 Address of a list, like #bans:server	Adresse d'une liste, comme #bans:serveur
 Adjust the loudness by itself	Régler le volume automatiquement
@@ -669,20 +631,16 @@ All	Tous
 Allow the sign-in on the other device.	Autorisez la connexion sur l'autre appareil.
 Allow the sign-in on the page that just opened.	Autorisez la connexion sur la page qui vient de s'ouvrir.
 Also show rooms that are only for adults	Afficher aussi les salons réservés aux adultes
-Always show the time of messages	Toujours afficher l'heure des messages
-Ask before quitting	Demander avant de quitter
 Automatic	Automatique
 Ban lists	Listes de bannissement
 Behind me	Derrière moi
 Block all invitations	Bloquer toutes les invitations
 Blurred	Flou
-Camera on or off in a call	Activer ou couper la caméra pendant un appel
 Changes the picture of this room	Change l'image de ce salon
 Changes your picture everywhere	Change votre photo partout
 Changes your picture in this room	Change votre photo dans ce salon
 Chats	Discussions
 Clear	Effacer
-Close section {}	Fermer la section {}
 Code	Code
 Code to scan	Code à scanner
 Compare pictures instead	Comparer des images à la place
@@ -697,15 +655,12 @@ Enter the code that was sent to {}.	Saisissez le code envoyé au {}.
 Follow	Suivre
 Font	Police
 Go on with the call	Reprendre l'appel
-Go to the newest message after sending	Aller au dernier message après l'envoi
 Goes on with the direct call	Reprend l'appel direct
 Hidden, as a list you follow bans the sender.	Masqué, car une liste que vous suivez bannit l'expéditeur.
 Hide	Masquer
 Hide this window from screenshots and screen sharing	Masquer cette fenêtre des captures et partages d'écran
 High contrast	Contraste élevé
 In the call: {}	Dans l'appel : {}
-In the conversation	Dans la conversation
-In which rooms	Dans quels salons
 Invite anyway	Inviter quand même
 Its rooms stay, under Chats.	Ses salons restent, sous Discussions.
 Join with video	Rejoindre avec la vidéo
@@ -723,44 +678,30 @@ Messages are kept for {} days.	Les messages sont conservés {} jours.
 Mirror my own picture	Afficher mon image en miroir
 Modern	Moderne
 Move down	Descendre
-Move to section	Déplacer vers une section
 Move up	Monter
-Mute or unmute in a call	Couper ou rétablir le micro pendant un appel
 Name for another account, like work	Nom d'un autre compte, comme travail
 New section	Nouvelle section
-New section…	Nouvelle section…
 Next page	Page suivante
 Nobody called {} could be found. Is the address right?	Personne nommé {} n'a été trouvé. L'adresse est-elle correcte ?
 Nobody is here yet	Il n'y a encore personne
 None	Aucun
-Normal	Normale
-Offer polls	Proposer les sondages
-Offer stickers	Proposer les autocollants
 On the new device, choose to sign in with a code and scan this.	Sur le nouvel appareil, choisissez la connexion par code et scannez celui-ci.
 On your phone, open the app's settings, choose to link a new device and scan this.	Sur votre téléphone, ouvrez les paramètres de l'application, choisissez d'associer un nouvel appareil et scannez ceci.
 One moment…	Un instant…
 Only letters, digits, - and _ work here.	Seuls les lettres, les chiffres, - et _ sont possibles ici.
 Open here	Ouvrir ici
-Open section {}	Ouvrir la section {}
 Open the download page	Ouvrir la page de téléchargement
 Opens a room	Ouvre un salon
-Order and sections	Ordre et sections
 Other accounts	Autres comptes
 Otherwise rooms of your spaces are only listed there.	Sinon, les salons de vos espaces ne sont listés que là.
 Paste the JSON of a theme made for Element, or its https address.	Collez le JSON d'un thème fait pour Element, ou son adresse https.
 People in their own section	Les personnes dans leur propre section
 Picture	Image
 Picture: {}	Image : {}
-Pictures in messages	Images dans les messages
-Play GIFs by themselves	Lire les GIF automatiquement
 Play a sound when someone comes, goes, reacts or raises a hand	Jouer un son quand quelqu'un arrive, part, réagit ou lève la main
-Play videos by themselves, without sound	Lire les vidéos automatiquement, sans le son
 Polls	Sondages
-Previous or next unread conversation	Conversation non lue précédente ou suivante
 Previous page	Page précédente
-Private ones	Les privés
 Put on hold	Mettre en attente
-Put quotes and brackets around marked text	Entourer le texte sélectionné de guillemets et parenthèses
 Puts the direct call on hold	Met l'appel direct en attente
 Quit Tessera?	Quitter Tessera ?
 Read	Lire
@@ -772,37 +713,23 @@ Remove section	Supprimer la section
 Rename section	Renommer la section
 Running	En cours
 Scan this with the other device, if it has a camera.	Scannez ceci avec l'autre appareil, s'il a une caméra.
-Send files	Envoyer des fichiers
 Sent	Envoyé
 Shared screen	Écran partagé
 Show all lines	Afficher toutes les lignes
 Show all rooms in Home	Afficher tous les salons dans Accueil
 Show anyway	Afficher quand même
-Show effects like confetti	Afficher les effets comme les confettis
-Show emoji on their own larger	Agrandir les émojis seuls
 Show every event in rooms	Afficher tous les évènements des salons
 Show how long a hand has been up	Afficher depuis quand une main est levée
 Show less	Afficher moins
 Show line numbers in code	Afficher les numéros de ligne dans le code
-Show long code completely	Afficher le code long en entier
-Show pictures in reactions	Afficher les images dans les réactions
 Show pictures of rooms I'm invited to	Afficher l'image des salons où je suis invité
 Show reactions	Afficher les réactions
 Show sections	Afficher les sections
-Show when people change their name	Afficher les changements de nom
-Show when people change their picture	Afficher les changements de photo
-Show when people join or leave	Afficher les arrivées et les départs
-Show where messages were deleted	Afficher où des messages ont été supprimés
-Show who has read messages	Afficher qui a lu les messages
-Show who is typing	Afficher qui est en train d'écrire
 Shows a code for it to scan. It gets your message keys, too.	Affiche un code à scanner. L'appareil reçoit aussi vos clés de messages.
 Sign in on another device	Se connecter sur un autre appareil
 Sign in with a code	Se connecter avec un code
-Sort by	Trier par
 Stop following	Ne plus suivre
-Suggest emoji while typing	Proposer des émojis pendant la frappe
 Suppress noise	Réduire le bruit
-Take out of its section	Retirer de sa section
 Takes effect when a room is opened.	Prend effet à l'ouverture d'un salon.
 Tessera {} is out.	Tessera {} est sorti.
 That isn't a theme.	Ce n'est pas un thème.
@@ -814,7 +741,6 @@ There is no direct call.	Il n'y a pas d'appel direct.
 There is no such room.	Ce salon n'existe pas.
 They put you on hold	Vous êtes en attente
 Time zone	Fuseau horaire
-Turn typed faces like :) into emoji	Transformer les visages tapés comme :) en émojis
 Type the two digits that the other device shows. This makes sure that nobody is in between.	Tapez les deux chiffres affichés par l'autre appareil. Cela garantit que personne ne s'est interposé.
 Unread first	Non lus d'abord
 Use this theme	Utiliser ce thème
@@ -834,7 +760,6 @@ If a page there asks for a code, type these letters.	Si une page y demande un co
 If the page asks for a code, type the letters that the other device shows.	Si la page demande un code, saisissez les lettres affichées par l'autre appareil.
 Later	Plus tard
 the other device can't compare pictures	L'autre appareil ne peut pas comparer d'images
-Show the last message below each conversation	Afficher le dernier message sous chaque conversation
 The sender of this message could not be confirmed	L’expéditeur de ce message n’a pas pu être confirmé
 This message came from a device that isn't verified	Ce message vient d’un appareil non vérifié
 This message wasn't encrypted	Ce message n’était pas chiffré
@@ -858,3 +783,322 @@ No answer	Pas de réponse
 Started by {}	Lancé par {}
 Stop watching this screen	Ne plus regarder cet écran
 Watch their screen	Regarder son écran
+1 result found for “{}”	1 résultat pour « {} »
+A-Z	A-Z
+Add custom theme	Ajouter un thème personnalisé
+Add extensions	Ajouter des extensions
+Add reaction	Ajouter une réaction
+Add topic	Ajouter un sujet
+Adjust view	Ajuster la vue
+All messages	Tous les messages
+All settings	Tous les paramètres
+Always hide	Toujours masquer
+Always show	Toujours afficher
+Always show message timestamps	Toujours afficher l’heure des messages
+Anyone can see history	Tout le monde voit l'historique
+Application language	Langue de l'application
+Attach files from chat or just drag and drop them anywhere in a room.	Joignez des fichiers depuis la discussion ou glissez-les n’importe où dans un salon.
+Automatically replace plain text Emoji	Remplacer automatiquement le texte par des émojis
+Autoplay GIFs	Jouer automatiquement les GIFs
+Autoplay videos	Jouer automatiquement les vidéos
+Back	Retour
+Background	Arrière-plan
+Boost productivity with more tools, widgets and bots	Augmentez votre productivité avec plus d’outils, de widgets et de bots
+Chat	Discussion
+Choose devices: {}	Choisir les appareils : {}
+Choose “Pin” in the menu of a message to keep it here.	Choisissez « Épingler » dans le menu d’un message pour le garder ici.
+Close lobby	Fermer la salle d'attente
+Code blocks	Blocs de code
+Collapse	Réduire
+Collapse filter list	Réduire la liste des filtres
+Composer	Compositeur
+Congrats! You don’t have any unread messages	Félicitations ! Vous n'avez aucun message non lu
+Create a Group Chat	Créez une discussion de groupe
+Create a space	Créer un espace
+Create new room	Créer un nouveau salon
+Ctrl K	Ctrl K
+Decline and block	Refuser et bloquer
+Default	Par défaut
+Developer	Développeur
+Displaying time	Affichage de l’heure
+Do you want to chat with {}?	Voulez-vous discuter avec {} ?
+Do you want to join {}?	Voulez-vous rejoindre {} ?
+Download	Télécharger
+Edit section	Modifier la section
+Enable Emoji suggestions while typing	Activer la suggestion d’émojis lors de la saisie
+Enable Markdown	Activer Markdown
+Enable big emoji in chat	Activer les gros émojis dans les discussions
+Encrypted	Chiffré
+Encryption	Chiffrement
+Encryption enabled	Chiffrement activé
+Exit full window	Quitter la fenêtre entière
+Expand	Développer
+Expand code blocks by default	Développer les blocs de code par défaut
+Expand filter list	Développer la liste des filtres
+Explore Public Rooms	Explorez les salons publics
+Explore rooms	Parcourir les salons
+Export Chat	Exporter la conversation
+Extensions	Extensions
+Extensions that were added to this room are shown here.	Les extensions ajoutées à ce salon s’affichent ici.
+Favourite	Favoris
+Favourited	Favori
+Feeling experimental? Try out our latest ideas in development. These features are not finalised; they may be unstable, may change, or may be dropped altogether.	Envie d’expérimenter ? Essayez nos dernières idées en développement. Ces fonctions ne sont pas finalisées ; elles peuvent être instables, changer ou disparaître.
+Files	Fichiers
+Filter People…	Filtrer les personnes…
+Font size	Taille de la police
+Frequently Used	Utilisé fréquemment
+Get started by messaging someone or by creating a room	Commencez par envoyer un message à quelqu'un ou en créant un salon
+Go to Home View	Revenir à la page d’accueil
+Great, that'll help people know it's you	Super, ceci aidera des personnes à confirmer qu’il s’agit bien de vous
+Grid	Grille
+Group call started	L'appel de groupe a commencé
+Help & About	Aide et À propos
+Home is useful for getting an overview of everything.	L’accueil permet d’avoir un aperçu global.
+IRC (experimental)	IRC (Expérimental)
+Image size in the timeline	Taille d’image dans l’historique
+Images, GIFs and videos	Images, GIF et vidéos
+In private rooms	Dans les salons privés
+Incoming video call	Appel vidéo entrant
+Incoming voice call	Appel vocal entrant
+Insert a trailing colon after user mentions at the start of a message	Insérer deux-points après les mentions de l'utilisateur au début d'un message
+Join call	Rejoindre l’appel
+Join {}	Rejoindre {}
+Jump to read receipt	Aller à l’accusé de lecture
+Jump to room search	Sauter à la recherche de salon
+Jump to the bottom of the timeline when you send a message	Sauter en bas du fil de discussion lorsque vous envoyez un message
+Keyboard	Clavier
+Labs	Expérimental
+Latest activity	Dernière activité
+Leave space	Quitter l’espace
+Leave the other call first.	Quittez d’abord l’autre appel.
+Link new device	Associer un nouvel appareil
+Look further back	Chercher plus loin
+Manage & explore rooms	Gérer et découvrir les salons
+Mark as read	Marquer comme lu
+Match system	S’adapter au système
+Match system theme	S’adapter au thème du système
+Mentions	Mentions
+Messages in this room are end-to-end encrypted. When people join, you can verify them in their profile, just click on their profile picture.	Les messages de ce salon sont chiffrés de bout en bout. Quand quelqu’un arrive, vous pouvez le vérifier dans son profil en cliquant sur son image.
+Microphone off	Microphone éteint
+Minimise call	Réduire l’appel
+Mirror my video	Refléter ma vidéo
+Moderation and safety	Modération et sécurité
+More Options	Plus d’options
+More options	Plus d’options
+Move to	Déplacer vers
+Mute microphone	Désactiver le microphone
+Mute room	Mettre le salon en sourdine
+Navigation	Navigation
+New conversation	Nouvelle conversation
+New login. Was this you?	Nouvelle connexion. Était-ce vous ?
+New members see history	Les nouveaux membres voient l'historique
+New video room	Nouveau salon visio
+Next conversation	Conversation suivante
+Next unread conversation	Conversation non lue suivante
+No chats yet	Pas encore de discussions
+No files visible in this room	Aucun fichier visible dans ce salon
+No results	Pas de résultat
+Notification options	Paramètres de notifications
+Now, let's help you get started	Maintenant, laissez-nous vous aider à démarrer
+Only the two of you are in this conversation, unless either of you invites anyone to join.	Vous n’êtes que tous les deux dans cette conversation, à moins que l’un de vous invite quelqu’un à vous rejoindre.
+Open space menu	Ouvrir le menu de l’espace
+Open user settings	Ouvrir les paramètres de l'utilisateur
+Options	Options
+Other options	Autres options
+Own your conversations.	Contrôlez vos conversations.
+Pin important messages so that they can be easily discovered	Épingler des messages importants afin qu'ils puissent être facilement découverts
+Preferences	Préférences
+Presence	Présence
+Previous conversation	Conversation précédente
+Previous unread conversation	Conversation non lue précédente
+Profile	Profil
+Public room	Salon public
+Quick Reactions	Réactions rapides
+Quick settings	Paramètres rapides
+Raise hand or send reaction	Lever la main ou envoyer une réaction
+Remove from section	Supprimer de la section
+Remove messages	Supprimer des messages
+Render custom images in reactions	Afficher les images personnalisées des réactions
+Report room	Signaler le salon
+Return to call	Revenir à l’appel
+Role in this room	Rôle dans ce salon
+Roles & Permissions	Rôles et permissions
+Room List	Liste de salons
+Room Options	Options du salon
+Room Settings	Paramètres du salon
+Room list	Liste de salons
+Search all rooms	Rechercher dans tous les salons
+Search messages…	Rechercher des messages…
+Search this room	Rechercher dans ce salon
+Security & Privacy	Sécurité et confidentialité
+See all activity	Voir toutes les activités
+Send a Direct Message	Envoyez un message privé
+Send message	Envoyer le message
+Send read receipts	Envoyer les accusés de lecture
+Send typing notifications	Envoyer des notifications de saisie
+Share profile	Partager le profil
+Share your activity and status with others.	Partager votre activité et votre statut avec les autres.
+Show a placeholder for removed messages	Afficher les messages supprimés
+Show all chats	Afficher toutes les discussions
+Show all rooms	Afficher tous les salons
+Show all your rooms in Home, even if they're in a space.	Affiche tous vos salons dans l’accueil, même s’ils font partis d’un espace.
+Show chat effects (animations when receiving e.g. confetti)	Afficher les animations de conversation (animations lors de la réception par ex. de confettis)
+Show compact text and messages	Afficher le texte et les messages compacts
+Show display name changes	Afficher les changements de nom d’affichage
+Show join/leave messages (invites/removes/bans unaffected)	Afficher les messages d'arrivée et de départ (les invitations/expulsions/bannissements ne sont pas concernés)
+Show line numbers in code blocks	Afficher les numéros de ligne dans les blocs de code
+Show media in timeline	Afficher les médias dans les discussions
+Show message previews	Afficher les aperçus des messages
+Show polls button	Afficher le bouton des sondages
+Show profile picture changes	Afficher les changements d’image de profil
+Show read receipts sent by other users	Afficher les accusés de lecture envoyés par les autres utilisateurs
+Show stickers button	Afficher le bouton des autocollants
+Show the names of spaces	Afficher les noms des espaces
+Show typing notifications	Afficher les notifications de saisie
+Sidebar	Barre latérale
+Someone in the room has to let you in.	Quelqu’un dans le salon doit vous laisser entrer.
+Sort	Trier
+Spaces are ways to group rooms and people. Alongside the spaces you're in, you can use some pre-built ones too.	Les espaces regroupent des salons et des personnes. En plus de ceux dont vous faites partie, vous pouvez en utiliser quelques-uns prédéfinis.
+Spaces to show	Espaces à afficher
+Speak while it is held	Parler tant qu’elle est enfoncée
+Spotlight	Premier plan
+Start automatically after system login	Démarrer automatiquement après l’ouverture de session
+Start chatting	Commencer à discuter
+Start messages with /plain to send without markdown.	Commencez les messages par /plain pour les envoyer sans Markdown.
+Start video	Démarrer la vidéo
+Stop sharing screen	Arrêter le partage d’écran
+Stop video	Arrêter la vidéo
+Surround selected text when typing special characters	Entourer le texte sélectionné lors de la saisie de certains caractères
+This is the beginning of your direct message history with {}.	C’est le début de vos messages privés avec {}.
+This is the start of {}.	C’est le début de {}.
+Threads help keep your conversations on-topic and easy to track.	Les fils de discussion aident à garder vos conversations sur le sujet et à les suivre facilement.
+Timeline	Fil de discussion
+Today	Aujourd’hui
+Toggle microphone mute	Activer/désactiver le micro
+Toggle right panel	Afficher/masquer le panneau de droite
+Toggle this dialog	Afficher/masquer cette fenêtre
+Toggle webcam on/off	(Dés)activer la caméra
+Toggle {} section	Afficher/masquer la section {}
+Topic: {}	Sujet : {}
+Unignore	Ne plus ignorer
+Unmute microphone	Activer le microphone
+Unread messages	Messages non lus
+Upload a file	Envoyer un fichier
+Use Ctrl + Enter to send a message	Utiliser Ctrl + Entrée pour envoyer un message
+Use what you typed to search	Rechercher ce que vous avez saisi
+Use “Reply in thread” when hovering over a message.	Utilisez « Répondre dans un fil » en survolant un message.
+User menu	Menu utilisateur
+Verify User	Vérifier l'utilisateur
+Verify this session	Vérifier cette session
+View in timeline	Voir dans la discussion
+Voice & Video	Audio et vidéo
+Volume	Volume
+Warn before quitting	Avertir avant de quitter
+Welcome to {}	Bienvenue sur {}
+Welcome {}	Bienvenue {}
+Without sound	Sans son
+Yesterday	Hier
+You asked to join {}	Vous avez demandé à rejoindre {}
+You can deselect filters in order to see your other chats	Veuillez désélectionner des filtres pour voir vos discussions
+You don't have any unread invites	Vous n'avez aucune invitation non lue
+You don't have any unread mentions	Vous n'avez aucune mention non lue
+You don’t have direct chats with anyone yet	Vous n’avez encore de discussion privée avec personne
+Your message was sent	Votre message a été envoyé
+You’re not in any room yet	Vous n’êtes membre d’aucun salon
+collapse	réduire
+expand	développer
+{} (default)	{} (par défaut)
+{} and {}	{} et {}
+{} invited you	{} vous a invité
+{} of {}	{} sur {}
+{} results found for “{}”	{} résultats pour « {} »
+Can't show the camera: {}	Impossible d’afficher la caméra : {}
+Get notifications as set up in your settings	Recevoir des notifications comme défini dans vos paramètres
+Get notified for every message	Recevoir une notification pour chaque message
+Get notified only with mentions and keywords as set up in your settings	Recevoir des notifications uniquement pour les mentions et mots-clés, comme défini dans vos paramètres
+Match default setting	Réglage par défaut
+My threads	Mes fils de discussion
+No unread threads from other people.	Aucun fil de discussion non lu d’autres personnes.
+Other threads	Autres fils de discussion
+You don't have unread threads you've participated in.	Vous n’avez pas de fils de discussion non lus auxquels vous avez participé.
+You won't get any notifications	Vous n’aurez aucune notification
+cancelled their request to join	a annulé sa demande d’accès
+cancelled their request to join {} times	a annulé sa demande d’accès {} fois
+cancelled their requests to join	ont annulé leur demande d’accès
+cancelled their requests to join {} times	ont annulé leur demande d’accès {} fois
+changed the pinned messages for the room	a changé les messages épinglés du salon
+changed the pinned messages for the room (several)	ont changé les messages épinglés du salon
+changed the pinned messages for the room {} times	a changé {} fois les messages épinglés du salon
+changed the pinned messages for the room {} times (several)	ont changé {} fois les messages épinglés du salon
+changed their name	a changé de nom
+changed their name (several)	ont changé de nom
+changed their name {} times	a changé de nom {} fois
+changed their name {} times (several)	ont changé de nom {} fois
+changed their profile picture	a changé son image de profil
+changed their profile picture (several)	ont changé leur image de profil
+changed their profile picture {} times	a changé d’image de profil {} fois
+changed their profile picture {} times (several)	ont changé d’image de profil {} fois
+had their invitation withdrawn	a vu son invitation révoquée
+had their invitation withdrawn {} times	a vu son invitation révoquée {} fois
+had their invitations withdrawn	ont vu leur invitation révoquée
+had their invitations withdrawn {} times	ont vu leur invitation révoquée {} fois
+had their request to join rejected	a vu sa demande d’accès rejetée
+had their request to join rejected {} times	a vu sa demande d’accès rejetée {} fois
+had their requests to join rejected	ont vu leur demande d’accès rejetée
+had their requests to join rejected {} times	ont vu leur demande d’accès rejetée {} fois
+joined	a rejoint le salon
+joined (several)	ont rejoint le salon
+joined and left	a rejoint le salon et en est parti
+joined and left (several)	ont rejoint le salon et en sont partis
+joined and left {} times	a rejoint le salon et en est parti {} fois
+joined and left {} times (several)	ont rejoint le salon et en sont partis {} fois
+joined {} times	a rejoint le salon {} fois
+joined {} times (several)	ont rejoint le salon {} fois
+left	est parti
+left (several)	sont partis
+left and rejoined	est parti et revenu
+left and rejoined (several)	sont partis et revenus
+left and rejoined {} times	est parti et revenu {} fois
+left and rejoined {} times (several)	sont partis et revenus {} fois
+left {} times	est parti {} fois
+left {} times (several)	sont partis {} fois
+made no changes	n’a fait aucun changement
+made no changes (several)	n’ont fait aucun changement
+made no changes {} times	n’a fait aucun changement {} fois
+made no changes {} times (several)	n’ont fait aucun changement {} fois
+rejected their invitation	a décliné son invitation
+rejected their invitation {} times	a décliné son invitation {} fois
+rejected their invitations	ont décliné leur invitation
+rejected their invitations {} times	ont décliné leur invitation {} fois
+requested to join	a demandé à rejoindre le salon
+requested to join (several)	ont demandé à rejoindre le salon
+requested to join {} times	a demandé à rejoindre le salon {} fois
+requested to join {} times (several)	ont demandé à rejoindre le salon {} fois
+sent a hidden message	a envoyé un message caché
+sent a hidden message (several)	ont envoyé un message caché
+sent {} hidden messages	a envoyé {} messages cachés
+sent {} hidden messages (several)	ont envoyé {} messages cachés
+was banned	a été banni
+was banned {} times	a été banni {} fois
+was granted access	a reçu l’accès
+was granted access {} times	a reçu l’accès {} fois
+was invited	a été invité
+was invited {} times	a été invité {} fois
+was removed	a été expulsé
+was removed {} times	a été expulsé {} fois
+was unbanned	a vu son bannissement révoqué
+was unbanned {} times	a vu son bannissement révoqué {} fois
+were banned	ont été bannis
+were banned {} times	ont été bannis {} fois
+were granted access	ont reçu l’accès
+were granted access {} times	ont reçu l’accès {} fois
+were invited	ont été invités
+were invited {} times	ont été invités {} fois
+were removed	ont été expulsés
+were removed {} times	ont été expulsés {} fois
+were unbanned	ont vu leur bannissement révoqué
+were unbanned {} times	ont vu leur bannissement révoqué {} fois
+{} and one other	{} et une autre personne
+{} and {} others	{} et {} autres
+{} created and configured the room.	{} a créé et configuré le salon.
+{} created this DM.	{} a créé cette conversation privée.

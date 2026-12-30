@@ -28,6 +28,14 @@ pub fn thrift() {
 pub fn give_back() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     unsafe { libc::malloc_trim(0); }
+    // Windows keeps it for the program as well.
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::System::{Memory::{GetProcessHeap, HeapCompact, HeapOptimizeResources, HeapSetInformation}, SystemServices::{HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, HEAP_OPTIMIZE_RESOURCES_INFORMATION}};
+        let all = HEAP_OPTIMIZE_RESOURCES_INFORMATION { Version: HEAP_OPTIMIZE_RESOURCES_CURRENT_VERSION, Flags: 0 };
+        HeapSetInformation(std::ptr::null_mut(), HeapOptimizeResources, (&raw const all).cast(), size_of_val(&all));
+        HeapCompact(GetProcessHeap(), 0);
+    }
 }
 
 /// One running app per data folder: what its place to be reached at is called.

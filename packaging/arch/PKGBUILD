@@ -27,4 +27,5 @@ package() {
     install -Dm644 vendor/webrtc-sys/LICENSE "$pkgdir/usr/share/licenses/$pkgname/selfie_segmenter-and-webrtc-sys-LICENSE.txt"
     install -Dm644 packaging/pdf-LICENSES.txt "$pkgdir/usr/share/licenses/$pkgname/pdf-LICENSES.txt"
     install -Dm644 assets/Inter-LICENSE.txt "$pkgdir/usr/share/licenses/$pkgname/Inter-LICENSE.txt"
+    install -Dm644 assets/icons-LICENSE.txt "$pkgdir/usr/share/licenses/$pkgname/icons-LICENSE.txt"
 }

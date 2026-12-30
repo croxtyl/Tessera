@@ -1,6 +1,6 @@
 //! Turns a camera or a shared screen into frames for the call.
-use super::backdrop::{Backdrop, Planes};
-use crate::settings::Calls;
+use tessera_backdrop::{Backdrop, Planes};
+use crate::{model::{Frame, now_ms}, settings::Calls};
 use anyhow::{Context, Result, bail};
 use livekit::webrtc::{
     native::yuv_helper, desktop_capturer::{DesktopCaptureSourceType, DesktopCapturer, DesktopCapturerOptions},
@@ -21,6 +21,20 @@ pub enum Kind { Camera, Screen, /** A generated picture, for tests. */ Pattern }
 pub struct Capture { pub source: NativeVideoSource, stop: Arc<AtomicBool>, over: Option<oneshot::Receiver<String>>, watch: Option<JoinHandle<()>> }
 
 impl Capture {
+    /// Waits until it ends by itself, and says why.
+    pub async fn ended(&mut self) -> String {
+        let Some(over) = &mut self.over else { return std::future::pending().await };
+        let reason = over.await;
+        self.over = None;
+        reason.unwrap_or_default()
+    }
+
+    /// Stops, and waits until the device can be used again.
+    pub async fn close(mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(over) = self.over.take() { let _ = tokio::time::timeout(Duration::from_secs(3), over).await; }
+    }
+
     /// Says so if it ends by itself: the camera was pulled out, or the desktop stopped sharing.
     pub fn when_over(&mut self, tell: impl FnOnce(String) + Send + 'static) {
         let Some(over) = self.over.take() else { return };
@@ -40,15 +54,20 @@ impl Drop for Capture {
 /// the time the user takes to choose one. Has to be called from the async
 /// runtime, which the video source uses to repeat still pictures.
 /// `path` is one of [`cameras`] or [`screens`], or empty for any.
-pub fn start(kind: Kind, path: &str, wishes: &Calls) -> Result<Capture> {
+pub fn start(kind: Kind, path: &str, wishes: &Calls) -> Result<Capture> { begin(kind, path, wishes, None) }
+
+/// As [`start`], for looking at the pictures here. There are fewer of them, and they are no larger than needed.
+pub fn watch(kind: Kind, path: &str, wishes: &Calls, tell: impl FnMut(Frame) + Send + 'static) -> Result<Capture> { begin(kind, path, wishes, Some(Tap { tell: Box::new(tell), last: None })) }
+
+fn begin(kind: Kind, path: &str, wishes: &Calls, tap: Option<Tap>) -> Result<Capture> {
     // A background that can't be shown must not mean that everyone sees the room instead.
-    let backdrop = if kind == Kind::Screen { None } else { Backdrop::new(&wishes.background)? };
+    let backdrop = if kind == Kind::Screen { None } else { Backdrop::new(&wishes.background, crate::media::open_picture)? };
     let quality = if kind == Kind::Screen { &wishes.screen } else { &wishes.camera };
     let (height, fps) = (if quality.height == 0 { 720 } else { quality.height.clamp(180, 2160) }, if quality.fps == 0 { 15 } else { quality.fps.clamp(1, 60) });
     let stop = Arc::new(AtomicBool::new(false));
     let (tx, rx) = mpsc::sync_channel(1);
     let (end, over) = oneshot::channel();
-    let mut sink = Sink { first: Some(tx), source: None, screen: kind == Kind::Screen, backdrop };
+    let mut sink = Sink { first: Some(tx), source: None, screen: kind == Kind::Screen, backdrop, tap };
     let (flag, runtime, path) = (stop.clone(), tokio::runtime::Handle::current(), path.to_owned());
     thread::Builder::new().name("capture".into()).spawn(move || {
         let _runtime = runtime.enter();
@@ -79,15 +98,41 @@ struct Stop(Option<Arc<AtomicBool>>);
 impl Stop { fn keep(mut self) -> Arc<AtomicBool> { self.0.take().expect("kept once") } }
 impl Drop for Stop { fn drop(&mut self) { if let Some(s) = &self.0 { s.store(true, Ordering::Relaxed); } } }
 
-struct Sink { first: Option<mpsc::SyncSender<Result<NativeVideoSource>>>, source: Option<NativeVideoSource>, screen: bool, backdrop: Option<Backdrop> }
+struct Sink { first: Option<mpsc::SyncSender<Result<NativeVideoSource>>>, source: Option<NativeVideoSource>, screen: bool, backdrop: Option<Backdrop>, tap: Option<Tap> }
+
+/// Takes pictures for the window rather than for a call.
+struct Tap { tell: Box<dyn FnMut(Frame) + Send>, last: Option<Instant> }
+
+impl Tap {
+    const PAUSE: Duration = Duration::from_millis(60);
+    const WIDTH: u32 = 960;
+    fn due(&self) -> bool { self.last.is_none_or(|l| l.elapsed() >= Self::PAUSE) }
+    fn show(&mut self, buffer: &mut I420Buffer, width: u32, height: u32) {
+        self.last = Some(Instant::now());
+        let small = (width > Self::WIDTH).then(|| (Self::WIDTH, (height * Self::WIDTH / width).max(2)));
+        let scaled = small.map(|(w, h)| buffer.scale(w as i32, h as i32));
+        let ((width, height), buffer) = (small.unwrap_or((width, height)), scaled.as_ref().unwrap_or(buffer));
+        let ((y, u, v), (sy, su, sv)) = (buffer.data(), buffer.strides());
+        let mut pixels = vec![0; (width * height * 4) as usize];
+        // libyuv names formats by word, so ABGR is RGBA in memory.
+        yuv_helper::i420_to_abgr(y, sy, u, su, v, sv, &mut pixels, width * 4, width as i32, height as i32);
+        // Also grows from one camera to the next.
+        (self.tell)(Frame::new(now_ms(), width, height, pixels));
+    }
+}
 
 impl Sink {
+    /// Whether anybody wants another picture already.
+    fn due(&self) -> bool { self.tap.as_ref().is_none_or(Tap::due) }
+
     fn push(&mut self, mut buffer: I420Buffer, width: u32, height: u32) {
+        if !self.due() { return; }
         if let Some(backdrop) = &mut self.backdrop {
             let (ys, us, vs) = buffer.strides();
             let (y, u, v) = buffer.data_mut();
             backdrop.apply(&mut Planes { width: width as usize, height: height as usize, y: (y, ys as usize), u: (u, us as usize), v: (v, vs as usize) });
         }
+        if let Some(tap) = &mut self.tap { tap.show(&mut buffer, width, height); }
         let source = self.source.get_or_insert_with(|| NativeVideoSource::new(VideoResolution { width, height }, self.screen));
         source.capture_frame(&VideoFrame::new(VideoRotation::VideoRotation0, buffer));
         if let Some(tx) = self.first.take() { let _ = tx.send(Ok(source.clone())); }
@@ -135,6 +180,7 @@ fn screen(mut sink: Sink, chosen: &str, fps: u32, stop: &AtomicBool) -> Result<(
 
 /// One picture as cameras send them. Damaged ones are common right after a camera starts.
 fn push_jpeg(sink: &mut Sink, data: &[u8]) {
+    if !sink.due() { return; }
     let Ok(picture) = image::load_from_memory_with_format(data, image::ImageFormat::Jpeg) else { return };
     let rgba = picture.into_rgba8();
     let (width, height) = rgba.dimensions();

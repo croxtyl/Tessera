@@ -1,0 +1,11 @@
+[package]
+name = "tessera-backdrop"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+description = "Blurs or replaces what is behind a person, for Tessera"
+publish = false
+
+[dependencies]
+anyhow = "1"
+image = { version = "0.25", default-features = false }

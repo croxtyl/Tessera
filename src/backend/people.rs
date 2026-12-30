@@ -37,10 +37,11 @@ fn wanted(s: &State) -> BTreeSet<String> {
 /// Asks once a minute who is around, while somebody looks at the window. The kind of sync used here doesn't tell.
 pub async fn around(client: Client, shared: Shared) {
     let mut news = shared.people.subscribe();
+    let mut focus = shared.focus.subscribe();
     let mut due: HashMap<String, Instant> = HashMap::new();
     loop {
         let (people, used) = { let s = shared.state.lock().unwrap(); (wanted(&s), s.focused || shared.silent) };
-        if !used { tokio::time::sleep(Duration::from_secs(5)).await; continue; }
+        if !used { super::used(&mut focus, true).await; continue; }
         news.borrow_and_update();
         due.retain(|user, _| people.contains(user));
         let now = Instant::now();
@@ -61,7 +62,10 @@ pub async fn around(client: Client, shared: Shared) {
 pub async fn tell(client: Client, shared: Shared) {
     let Some(me) = client.user_id().map(ToString::to_string) else { return };
     let (mut looked, mut told, mut on_air) = (None::<Instant>, None::<Instant>, false);
+    let mut focus = shared.focus.subscribe();
     loop {
+        // Nothing to tell until somebody is back.
+        if looked.is_none_or(|l| l.elapsed() >= AWAY) && (!on_air || shared.state.lock().unwrap().settings.send_presence) { super::used(&mut focus, true).await; }
         tokio::time::sleep(Duration::from_secs(5)).await;
         let (focused, on) = { let s = shared.state.lock().unwrap(); (s.focused, s.settings.send_presence) };
         if focused { looked = Some(Instant::now()); }

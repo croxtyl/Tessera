@@ -1,0 +1,10 @@
+icons.ttf has the icons of Compound, the design system of Element
+(https://github.com/element-hq/compound-design-tokens, npm package
+@vector-im/compound-design-tokens), turned into a font by icons.py.
+
+Copyright (c) 2025 Element Creations Ltd.
+Copyright (c) 2023 - 2025 New Vector Ltd.
+
+They are used under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version. Its text is in the file LICENSE of Tessera.

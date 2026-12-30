@@ -52,7 +52,7 @@ pub fn data_dir() -> Result<PathBuf> {
     if let Some(dir) = std::env::var_os("TESSERA_DATA_DIR") {
         return Ok(dir.into());
     }
-    Ok(directories::ProjectDirs::from("", "", "tessera").context("no home directory")?.data_dir().to_owned())
+    crate::profiles::home().context("no home directory")
 }
 
 fn file(dir: &Path) -> PathBuf { dir.join("session.json") }
@@ -86,15 +86,22 @@ fn own(dir: &Path) -> Result<bool> {
     bail!("Tessera is already running with this data")
 }
 
+/// How a secret for the databases begins that is a random key.
+const RANDOM: &str = "key-";
+
 async fn build(dir: &Path, homeserver: &str, store: &str, passphrase: &str) -> Result<Client> {
     let trusted = crate::settings::load(dir).only_verified;
     // Otherwise the SDK writes to the disk twenty times a second, to tell other copies that the keys are in use.
     let alone = if own(dir)? { CrossProcessLockConfig::SingleProcess } else { CrossProcessLockConfig::multi_process("main") };
+    // By default there may be four connections per processor for each of the four databases, each with a cache of 2 MB. The system keeps the files in memory anyway.
+    let place = SqliteStoreConfig::new(dir.join(store)).pool_max_size(4).cache_size(500_000).journal_size_limit(4_000_000);
+    // What a person made up needs slow steps that keep others from guessing it. Ours is random, so those would only make
+    // each start slower. Older sessions keep the kind they were made with.
+    let place = match passphrase.strip_prefix(RANDOM) { Some(key) => place.key(Some(key.as_bytes())), None => place.passphrase(Some(passphrase)) };
     Ok(Client::builder()
         .with_room_key_recipient_strategy(if trusted { CollectStrategy::OnlyTrustedDevices } else { CollectStrategy::default() })
         .server_name_or_homeserver_url(homeserver)
-        // By default there may be four connections per processor for each of the four databases, each with a cache of 2 MB. The system keeps the files in memory anyway.
-        .sqlite_store_with_config_and_cache_path(SqliteStoreConfig::new(dir.join(store)).passphrase(Some(passphrase)).pool_max_size(4).cache_size(500_000).journal_size_limit(4_000_000), None::<PathBuf>)
+        .sqlite_store_with_config_and_cache_path(place, None::<PathBuf>)
         .cross_process_store_config(alone)
         .handle_refresh_tokens()
         // Fills the search index with what was said while the app was closed.
@@ -114,7 +121,7 @@ async fn build(dir: &Path, homeserver: &str, store: &str, passphrase: &str) -> R
 pub async fn prepare(dir: &Path, homeserver: &str) -> Result<Prepared> {
     private_folder(dir)?;
     let store = format!("store-{:016x}", rand::random::<u64>());
-    let passphrase = format!("{:032x}", rand::random::<u128>());
+    let passphrase = format!("{RANDOM}{:032x}{:032x}", rand::random::<u128>(), rand::random::<u128>());
     let unused = Some(dir.join(&store));
     let client = match build(dir, homeserver, &store, &passphrase).await {
         Ok(client) => client,

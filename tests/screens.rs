@@ -12,7 +12,7 @@ fn text(plain: &str) -> Body { Body::Text { plain: plain.into(), html: None, emo
 fn message(n: u64, who: &str, body: Body) -> Message {
     Message {
         key: n.to_string(), event_id: Some(format!("$event{n}")), sender: format!("@{}:x", who.to_lowercase()), sender_name: who.into(), sender_avatar: None,
-        time_ms: T + n * 60_000, body, sort: Sort::Usual, effect: None, mine: who == "Mira", editable: who == "Mira", edited: false, highlighted: false, reply: None, thread_root: None,
+        time_ms: T + n * 60_000, body, sort: Sort::Usual, note: None, effect: None, mine: who == "Mira", editable: who == "Mira", edited: false, highlighted: false, reply: None, thread_root: None,
         thread_replies: 0, link: None, reactions: vec![], read_by: vec![], delivery: Delivery::Sent, warning: None,
     }
 }
@@ -83,7 +83,7 @@ fn room_settings(h: &mut Harness) {
     h.get_by_label("Room info").click();
     h.run_steps(3);
     shot(h, "room-info.png");
-    h.get_by_label("Room settings").click();
+    h.get_by_label("Settings").click_accesskit();
     h.run_steps(3);
 }
 
@@ -283,17 +283,21 @@ fn ringing_and_room_dialogs() {
     h.run_steps(2);
     h.get_by_label("Mentions and keywords").click();
     h.run_steps(2);
-    assert!(sent.borrow().iter().any(|c| matches!(c, Command::SetNotify { level: Notify::Mentions, .. })));
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::SetNotify { level: Some(Notify::Mentions), .. })));
+    shot(&mut h, "room-notifications.png");
+    h.get_by_label("Match default setting").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::SetNotify { level: None, .. })));
 
     // Once the caller has gone there is nothing left to answer.
     state.rooms.iter_mut().for_each(|r| r.in_call.clear());
     let (mut h, _) = open(state, egui::Theme::Light);
     assert!(h.query_by_label("Decline").is_none());
-    h.get_by_label("New").click();
+    h.get_by_label("New conversation").click();
     h.run_steps(2);
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
-    h.get_by_label("Browse public rooms").click();
+    h.get_by_label("Explore rooms").click();
     h.run_steps(3);
     shot(&mut h, "directory.png");
     h.get_by_label("4210 members  Everything about the language");
@@ -337,11 +341,11 @@ fn settings_pages() {
     let (mut h, sent) = open(state, egui::Theme::Dark);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
     h.run_steps(3);
-    for (page, marker) in [("Account", "Save name"), ("Sessions", "Old phone"), ("Appearance", "Compact layout"), ("Notifications", "compost"), ("Messages", "Check spelling"), ("Voice and video", "Microphone"), ("Security", "Export keys"), ("About", "Developer mode")] {
+    for (page, marker) in [("Account", "Save name"), ("Sessions", "Old phone"), ("Appearance", "Show compact text and messages"), ("Notifications", "compost"), ("Preferences", "Check spelling"), ("Keyboard", "Jump to room search"), ("Sidebar", "Show all rooms"), ("Voice & Video", "Microphone"), ("Security & Privacy", "Ignored people"), ("Encryption", "Export keys"), ("Labs", "Developer mode"), ("Help & About", "Source code")] {
         h.get_all_by_label(page).next().unwrap().click();
         h.run_steps(3);
         assert!(h.query_all_by_label(marker).next().is_some(), "{page}: {marker}");
-        shot(&mut h, &format!("settings-{}.png", page.to_lowercase().replace(' ', "-")));
+        shot(&mut h, &format!("settings-{}.png", page.to_lowercase().replace(" & ", "-").replace(' ', "-")));
     }
     h.get_by_label("Appearance").click();
     h.run_steps(2);
@@ -364,13 +368,13 @@ fn room_settings_pages() {
     state.details = Details { room: "!garden".into(), version: "12".into(), join: "invite".into(), history: "shared".into(), mine: 100, levels: LEVELS.iter().map(|l| (l.0.to_owned(), 50)).collect(), aliases: vec!["#garden:x".into()], knocking: vec![MemberRow { user_id: "@kim:x".into(), name: "Kim".into(), ..MemberRow::default() }], widgets: vec![Widget { id: "w".into(), name: "Planting plan".into(), url: "https://plan.example".into(), kind: "m.custom".into(), wait_for_load: true }], ..Details::default() };
     let (mut h, sent) = open(state, egui::Theme::Light);
     room_settings(&mut h);
-    for (page, marker) in [("General", "Leave room"), ("Access", "Who can join"), ("Permissions", "Ban people"), ("Moderation", "Let in"), ("Widgets", "Planting plan"), ("Advanced", "Upgrade")] {
-        h.get_by_label(page).click();
+    for (page, marker) in [("General", "Leave room"), ("Security & Privacy", "Who can join"), ("Roles & Permissions", "Ban people"), ("Moderation", "Let in"), ("Extensions", "Planting plan"), ("Advanced", "Upgrade")] {
+        h.get_all_by_label(page).last().unwrap().click();
         h.run_steps(3);
         assert!(h.query_all_by_label(marker).next().is_some(), "{page}: {marker}");
-        shot(&mut h, &format!("room-{}.png", page.to_lowercase()));
+        shot(&mut h, &format!("room-{}.png", page.to_lowercase().replace(" & ", "-")));
     }
-    h.get_by_label("Access").click();
+    h.get_by_label("Security & Privacy").click();
     h.run_steps(2);
     h.get_by_label("Anyone can ask to join").click();
     h.run_steps(2);
@@ -384,11 +388,16 @@ fn search_and_side_panels() {
     let (mut h, sent) = open(state, egui::Theme::Dark);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::F);
     h.run_steps(3);
+    h.event(egui::Event::Text("basil".into()));
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
     shot(&mut h, "search.png");
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Search { query, room: Some(_) } if query == "basil")));
     h.get_all_by_label("Basil needs sun").last().unwrap().click();
     h.run_steps(2);
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::OpenAt { event_id, .. } if event_id == "$old")));
-    h.get_by_label("People 12").click();
+    h.get_all_by_label("People 12").next().unwrap().click();
     h.run_steps(3);
     h.get_all_by_label("Ada").last().unwrap();
     shot(&mut h, "people.png");
@@ -482,17 +491,22 @@ fn direct_calls_and_spotlight() {
     state.rooms[1].members = 2;
     state.ringing = Some(Ring { direct: true, room: "!jonas".into(), event_id: "call".into(), caller: "Jonas".into(), video: false });
     let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
-    h.get_by_label("Answer").click();
+    h.get_by_label("Accept").click();
     h.run_steps(2);
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::AnswerDirectCall)));
     state.ringing = None;
     let caller = |user: &str| Caller { user_id: user.into(), device_id: "D".into(), connected: true, ..Caller::default() };
     state.call = Some(Call { room: "!garden".into(), connected: true, mic: true, encrypted: true, people: vec![caller("@jonas:x"), caller("@ada:x"), caller("@mira:x")], ..Call::default() });
     let (mut h, sent) = open(state, egui::Theme::Dark);
+    h.get_by_label("Raise hand or send reaction").click();
+    h.run_steps(3);
+    shot(&mut h, "reactions.png");
     h.get_by_label("Raise hand").click();
     h.run_steps(2);
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::RaiseHand(true))));
-    h.get_by_label("Focus on one").click();
+    h.get_by_label("Adjust view").click();
+    h.run_steps(3);
+    h.get_by_label("Spotlight").click();
     h.run_steps(3);
     shot(&mut h, "spotlight.png");
 }
@@ -637,14 +651,14 @@ fn small_windows_keep_the_name_of_the_room() {
     h.set_size(egui::vec2(720.0, 480.0));
     h.run_steps(5);
     shot(&mut h, "small.png");
-    // It is in the list too, further to the left.
-    let name = h.get_all_by_label("Garden plans").map(|n| n.rect()).max_by(|a, b| a.left().total_cmp(&b.left())).unwrap();
+    // It is in the list too, further to the left, and where the conversation begins, further down.
+    let name = h.get_all_by_label("Garden plans").map(|n| n.rect()).filter(|r| (0.0..64.0).contains(&r.top())).max_by(|a, b| a.left().total_cmp(&b.left())).unwrap();
     let call = h.get_by_label("Video call").rect();
     assert!(name.width() > 60.0 && name.right() <= call.left(), "{name:?} {call:?}");
     h.get_by_label("Room info").click();
     h.run_steps(3);
     shot(&mut h, "small-info.png");
-    h.get_by_label("People 12").click();
+    h.get_by_label("People 12").click_accesskit();
     h.run_steps(3);
     shot(&mut h, "small-people.png");
     // The list has all the room, and the conversation comes back afterwards.
@@ -677,7 +691,8 @@ fn portrait(state: State, theme_choice: egui::Theme, press: &[&str]) -> image::R
     let (mut h, _) = window(Rc::new(RefCell::new(state)), theme_choice, 1.5);
     // Fonts for letters and emoji come in over several rounds.
     h.run_steps(20);
-    for label in press { h.get_by_label(label).click(); h.run_steps(5); }
+    // Of several with that name, the one furthest to the left.
+    for label in press { h.get_all_by_label(label).min_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().click(); h.run_steps(5); }
     // Nothing stays lit up under the pointer.
     h.event(egui::Event::PointerGone);
     h.run_steps(20);
@@ -721,13 +736,27 @@ fn pictures_for_the_readme() {
     let page = portrait(light, egui::Theme::Light, &["People 4"]);
     page.save(docs.join("light.png")).unwrap();
 
+    let mut threads = state.clone();
+    threads.fresh_threads = fresh_threads();
+    let note = |n: u64, who: &str, change| {
+        let mut m = message(n, who, Body::Status(String::new()));
+        m.note = Some(Box::new(Note { change, user: m.sender.clone(), name: who.into(), avatar: None }));
+        Row::Message(Box::new(m))
+    };
+    threads.timeline.rows.extend([note(5, "Noor", Change::Joined), note(6, "Lena", Change::Joined), note(7, "Theo", Change::Joined), note(8, "Jonas", Change::Picture)]);
+    threads.timeline.rows.push(Row::Message(Box::new(message(9, "Ada", text("Welcome, everyone! We meet at ten by the gate.")))));
+    portrait(threads, egui::Theme::Light, &["Threads"]).save(docs.join("threads.png")).unwrap();
+    let mut lobby = state.clone();
+    lobby.preview = Preview::Seen(std::sync::Arc::new(hills(960, 540)));
+    portrait(lobby, egui::Theme::Dark, &["Video call"]).save(docs.join("lobby.png")).unwrap();
+
     let screen = Frame::new(2, page.width(), page.height(), page.into_raw());
     let caller = |user: &str| Caller { user_id: user.into(), device_id: "D".into(), connected: true, ..Caller::default() };
     state.call = Some(Call { room: "!garden".into(), connected: true, mic: true, encrypted: true, people: vec![
         Caller { speaking: true, screen: Some(std::sync::Arc::new(screen)), ..caller("@ada:x") }, Caller { hand: true, ..caller("@jonas:x") },
         Caller { muted: true, reaction: Some("🎉".into()), ..caller("@noor:x") }, caller("@mira:x"),
     ], ..Call::default() });
-    portrait(state, egui::Theme::Dark, &["Focus on one", "Fill the window"]).save(docs.join("call.png")).unwrap();
+    portrait(state, egui::Theme::Dark, &[]).save(docs.join("call.png")).unwrap();
 }
 
 #[test]
@@ -757,12 +786,12 @@ fn the_new_choices_are_offered() {
     let (mut h, sent) = open(sample(), egui::Theme::Dark);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Comma);
     h.run_steps(3);
-    for (tab, picture) in [("Appearance", "settings-look.png"), ("Messages", "settings-messages.png"), ("Security", "settings-security.png")] {
+    for (tab, picture) in [("Appearance", "settings-look.png"), ("Preferences", "settings-messages.png"), ("Encryption", "settings-security.png")] {
         h.get_all_by_label(tab).next().unwrap().click();
         h.run_steps(3);
         shot(&mut h, picture);
         if tab == "Appearance" { h.get_by_label("High contrast").click(); h.run_steps(2); }
-        if tab == "Messages" { h.get_by_label("Offer polls").click(); h.run_steps(2); }
+        if tab == "Preferences" { h.get_by_label("Show polls button").click_accesskit(); h.run_steps(2); }
     }
     let changed: Vec<_> = sent.borrow().iter().filter_map(|c| if let Command::Configure(s) = c { Some(s.clone()) } else { None }).collect();
     assert!(changed.iter().any(|s| s.colours == theme::CONTRAST) && changed.iter().any(|s| !s.writing.polls));
@@ -809,9 +838,12 @@ fn calls_float_hold_and_have_their_own_rooms() {
     state.timeline.room = "!call".into();
     let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
     shot(&mut h, "video-room.png");
-    h.get_by_label("Join with video").click();
+    // At the door one chooses what is on from the start.
+    h.get_by_label("Mute microphone").click();
     h.run_steps(2);
-    assert!(sent.borrow().iter().any(|c| matches!(c, Command::StartCall { room, video: true } if room == "!call")));
+    h.get_by_label("Join call").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::StartCall { room, video: true } if room == "!call")) && sent.borrow().iter().any(|c| matches!(c, Command::MuteMicrophone(true))));
     let caller = |user: &str| Caller { user_id: user.into(), device_id: "D".into(), connected: true, open: true, ..Caller::default() };
     state.call = Some(Call { room: "!call".into(), connected: true, mic: true, people: vec![caller("@jonas:x"), caller("@mira:x")], ..Call::default() });
     let (mut h, _) = open(state.clone(), egui::Theme::Dark);
@@ -844,7 +876,7 @@ fn files_polls_and_searches() {
     h.run_steps(2);
     h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Period);
     h.run_steps(2);
-    h.get_by_label("Polls").click();
+    h.get_by_label("Polls").click_accesskit();
     h.run_steps(3);
     shot(&mut h, "polls.png");
     h.get_by_role_and_label(egui::accesskit::Role::Button, "Which day?").click();
@@ -915,9 +947,9 @@ fn last_messages_can_be_hidden() {
     state.settings.last_messages = false;
     let (mut h, sent) = open(state, egui::Theme::Dark);
     shot(&mut h, "no-last-messages.png");
-    h.get_by_label("Order and sections").click();
+    h.get_by_label("Room Options").click();
     h.run_steps(3);
-    h.get_by_label("Show the last message below each conversation").click();
+    h.get_by_label("Show message previews").click();
     h.run_steps(2);
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::Configure(s) if s.last_messages)));
 }
@@ -1059,7 +1091,8 @@ fn calls_tell_how_they_went() {
     shot(&mut h, "past-calls.png");
     for label in ["Voice call • 5m 3s", "Missed voice call", "Video call • No answer", "You declined a call"] { h.get_by_label(label); }
     assert!(h.query_all_by_label_contains("1m ").count() == 1, "how long it goes on");
-    h.get_by_label("Join").click();
+    // Another one is above the conversation.
+    h.get_all_by_label("Join").max_by(|a, b| a.rect().top().total_cmp(&b.rect().top())).unwrap().click();
     h.run_steps(3);
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::StartCall { room, video: true } if room == "!garden")));
 }
@@ -1080,6 +1113,160 @@ fn who_is_around_and_who_was_verified() {
     state.timeline.room = "!jonas".into();
     state.settings.view.layout = tessera::settings::Layout::Irc;
     let (mut h, _) = open(state, egui::Theme::Light);
-    h.get_by_label("Online");
+    h.get_by_label("Online · Digging");
     shot(&mut h, "header-around.png");
+}
+
+#[test]
+fn the_search_goes_to_rooms_and_people() {
+    let mut state = sample();
+    state.people_found = vec![MemberRow { user_id: "@garry:x".into(), name: "Garry".into(), ..MemberRow::default() }];
+    let (mut h, sent) = open(state, egui::Theme::Light);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(3);
+    shot(&mut h, "spotlight-search.png");
+    h.event(egui::Event::Text("gar".into()));
+    h.run_steps(3);
+    shot(&mut h, "spotlight-found.png");
+    // Everything works with the keyboard: the room comes first, then the person.
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::StartDirect(id) if id == "@garry:x")), "{:?}", sent.borrow());
+    assert!(h.query_by_label("Public rooms").is_none(), "it closes");
+}
+
+#[test]
+fn a_call_begins_at_its_door_and_has_the_chat_beside_it() {
+    let mut state = sample();
+    let (mut h, sent) = open(state.clone(), egui::Theme::Light);
+    h.get_by_label("Video call").click();
+    h.run_steps(3);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Preview(true))));
+    shot(&mut h, "lobby.png");
+    assert!(!sent.borrow().iter().any(|c| matches!(c, Command::StartCall { .. })));
+    assert_eq!(h.query_all_by_role(egui::accesskit::Role::MultilineTextInput).count(), 0);
+    h.get_by_label("Close lobby").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Join call").is_none());
+    // Nobody is filmed after leaving, or with the camera off.
+    assert!(matches!(sent.borrow().iter().rfind(|c| matches!(c, Command::Preview(_))), Some(Command::Preview(false))));
+    state.preview = Preview::Seen(std::sync::Arc::new(hills(960, 540)));
+    let (mut h, sent) = open(state.clone(), egui::Theme::Dark);
+    h.get_by_label("Video call").click();
+    h.run_steps(3);
+    shot(&mut h, "lobby-camera.png");
+    h.get_by_label("Stop video").click();
+    h.run_steps(3);
+    assert!(matches!(sent.borrow().last(), Some(Command::Preview(false))));
+    shot(&mut h, "lobby-off.png");
+    state.preview = Preview::Failed("no usable camera was found".into());
+    let (mut h, _) = open(state.clone(), egui::Theme::Dark);
+    h.get_by_label("Video call").click();
+    h.run_steps(3);
+    shot(&mut h, "lobby-no-camera.png");
+    h.get_by_label("Can't show the camera: no usable camera was found");
+    state.preview = Preview::Off;
+    let caller = |user: &str| Caller { user_id: user.into(), device_id: "D".into(), connected: true, ..Caller::default() };
+    state.me.device_id = "D".into();
+    state.call = Some(Call { room: "!garden".into(), connected: true, mic: true, encrypted: true, people: vec![caller("@jonas:x"), caller("@mira:x")], ..Call::default() });
+    let (mut h, _) = open(state, egui::Theme::Dark);
+    shot(&mut h, "call-two.png");
+    h.get_by_label("Chat").click();
+    h.run_steps(4);
+    shot(&mut h, "call-chat.png");
+    assert_eq!(h.query_all_by_role(egui::accesskit::Role::MultilineTextInput).count(), 1);
+    // Out of the way, it goes on in a small window and the conversation is back.
+    h.get_by_label("Minimise call").click();
+    h.run_steps(4);
+    shot(&mut h, "call-minimised.png");
+    h.get_by_label("Leave call");
+    h.get_all_by_label("Return to call").next().unwrap();
+}
+
+/// Threads in three rooms, of all kinds.
+fn fresh_threads() -> Vec<FreshThread> {
+    let thread = |room: &str, root: &str, sender: &str, text: &str, count, mentions, mine| FreshThread { room: room.into(), root: root.into(), sender: sender.into(), text: text.into(), time_ms: T, count, mentions, mine };
+    vec![
+        thread("!jonas", "$shed", "Jonas", "Who still has the key to the shed? I would like to get the ladder out before the weekend, and the hose, and whatever else is in there", 2, 0, true),
+        thread("!garden", "$event1", "Jonas", "The view from the allotment last night", 3, 1, true),
+        thread("!garden", "$event6", "Mira", "By the fence, they need something to climb", 0, 0, true),
+        thread("!garden", "$seeds", "Noor", "Seeds to swap", 1, 0, false),
+    ]
+}
+
+#[test]
+fn threads_of_all_rooms_are_in_one_list() {
+    let mut state = sample();
+    let (mut h, _) = open(state.clone(), egui::Theme::Light);
+    h.get_all_by_label("Threads").next().unwrap().click();
+    h.run_steps(3);
+    h.get_by_label("You don't have unread threads you've participated in.");
+    state.fresh_threads = fresh_threads();
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let (mut h, sent) = open(state.clone(), theme);
+        let rail = |h: &Harness<'_, _>| h.get_all_by_label("Threads").min_by(|a, b| a.rect().left().total_cmp(&b.rect().left())).unwrap().click();
+        rail(&mut h);
+        h.run_steps(3);
+        shot(&mut h, if theme == egui::Theme::Light { "threads-light.png" } else { "threads-dark.png" });
+        h.get_by_label("Other threads").click();
+        h.run_steps(3);
+        h.get_by_label("Garden plans, Noor: Seeds to swap");
+        h.get_by_label("My threads").click();
+        h.run_steps(3);
+        // Leads to another room, and there to the thread.
+        h.get_by_label_contains("Jonas, Jonas: Who still has the key").click();
+        h.run_steps(3);
+        let sent = sent.borrow();
+        let room = sent.iter().position(|c| matches!(c, Command::OpenRoom(r) if r == "!jonas")).unwrap();
+        assert!(sent[room..].iter().any(|c| matches!(c, Command::OpenThread(root) if root == "$shed")));
+        assert!(h.query_by_label("Other threads").is_none());
+    }
+}
+
+#[test]
+fn many_small_notes_become_one() {
+    let mut state = sample();
+    let note = |n: u64, who: &str, change, text: &str| {
+        let mut m = message(n, who, Body::Status(text.into()));
+        m.note = Some(Box::new(Note { change, user: m.sender.clone(), name: who.into(), avatar: None }));
+        Row::Message(Box::new(m))
+    };
+    state.timeline.rows = vec![
+        note(1, "Ada", Change::Joined, "note 1"), note(2, "Jonas", Change::Joined, "note 2"), note(3, "Noor", Change::Joined, "note 3"), note(4, "Mira", Change::Name, "note 4"), note(5, "Mira", Change::Name, "note 5"),
+        // The room's own changes stay where they are.
+        note(6, "Ada", Change::Setup, "note 6"), note(7, "Ada", Change::Joined, "note 7"),
+    ];
+    let (mut h, _) = open(state, egui::Theme::Dark);
+    assert!(h.query_by_label("note 3").is_none());
+    h.get_by_label("Ada and 2 others joined, Mira changed their name 2 times");
+    h.get_by_label("note 6");
+    h.get_by_label("note 7");
+    shot(&mut h, "notes.png");
+    h.get_by_label("expand").click();
+    h.run_steps(3);
+    h.get_by_label("note 3");
+    h.get_by_label("collapse");
+}
+
+#[test]
+fn nothing_open_an_invitation_and_the_spaces() {
+    let mut state = sample();
+    state.settings.wide_rail = true;
+    state.timeline.room.clear();
+    let (mut h, _) = open(state.clone(), egui::Theme::Light);
+    shot(&mut h, "welcome.png");
+    h.get_by_label("Create a Group Chat").click();
+    h.run_steps(3);
+    shot(&mut h, "new-room.png");
+    state.settings.wide_rail = false;
+    state.timeline.room = "!garden".into();
+    state.rooms[0].membership = Membership::Invited;
+    state.rooms[0].inviter = Some("@jonas:x".into());
+    let (mut h, sent) = open(state, egui::Theme::Light);
+    shot(&mut h, "invitation.png");
+    h.get_by_label("Accept").click();
+    h.run_steps(2);
+    assert!(sent.borrow().iter().any(|c| matches!(c, Command::Join(room) if room == "!garden")));
 }

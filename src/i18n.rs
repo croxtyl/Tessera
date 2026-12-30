@@ -38,8 +38,16 @@ pub fn locale() -> chrono::Locale { *LOCALE.read().unwrap() }
 pub fn t(text: &'static str) -> &'static str { CURRENT.read().unwrap().and_then(|table| table.get(text).copied()).unwrap_or(text) }
 
 /// Fills in `{}` one after the other. Arguments are never searched for more.
-pub fn tf(text: &'static str, with: &[&str]) -> String {
-    let mut parts = t(text).split("{}");
+pub fn tf(text: &'static str, with: &[&str]) -> String { fill(t(text), with) }
+
+/// As [`t`], for what other languages say differently of several people. There, ` (several)` follows the text in the tables.
+pub fn tn(text: &'static str, several: bool) -> &'static str {
+    let table = *CURRENT.read().unwrap();
+    table.filter(|_| several).and_then(|table| table.get(format!("{text} (several)").as_str()).copied()).unwrap_or_else(|| t(text))
+}
+
+pub fn fill(text: &str, with: &[&str]) -> String {
+    let mut parts = text.split("{}");
     let mut out = parts.next().unwrap_or_default().to_owned();
     for (i, part) in parts.enumerate() { out += with.get(i).copied().unwrap_or_default(); out += part; }
     out
@@ -74,13 +82,14 @@ mod tests {
         let mut missing = std::collections::BTreeSet::new();
         for source in &all {
             let source = source.split("mod tests {").next().unwrap();
-            for start in ["t(\"", "tf(\""] { for (at, _) in source.match_indices(start) {
+            for start in ["t(\"", "tf(\"", "tn(\""] { for (at, _) in source.match_indices(start) {
                 // Not the end of another function's name.
                 if source[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.') { continue; }
                 let rest = &source[at + start.len()..];
                 let end = rest.char_indices().find(|(i, c)| *c == '"' && !rest[..*i].ends_with('\\')).unwrap().0;
                 let text = rest[..end].replace("\\\"", "\"").replace("\\\\", "\\");
-                for (code, table) in TABLES.iter() { if !table.contains_key(text.as_str()) { missing.insert(format!("{code}: {text}")); } }
+                let several = (start == "tn(\"").then(|| format!("{text} (several)"));
+                for (code, table) in TABLES.iter() { for text in [Some(&text), several.as_ref()].into_iter().flatten() { if !table.contains_key(text.as_str()) { missing.insert(format!("{code}: {text}")); } } }
             } }
         }
         assert!(missing.is_empty(), "{missing:#?}");

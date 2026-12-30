@@ -59,6 +59,7 @@ iana-time-zone = "0.1"
 qrcode = { version = "0.15", default-features = false, features = ["std"] }
 hayro = "0.10.0"
 memmap2 = "0.9"
+tessera-backdrop = { path = "crates/backdrop" }
 rustc-hash = "2"
 
 [target.'cfg(unix)'.dependencies]
@@ -82,7 +83,7 @@ raw-window-handle = "0.6"
 wgpu = { version = "30", default-features = false, features = ["dx12"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 windows-registry = "0.101"
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 winresource = "0.1"
@@ -103,14 +104,102 @@ opt-level = 1
 debug = false
 
 [profile.release]
-# Optimizing across libraries (LTO) took longer and made the program no smaller. More codegen units make it a fifth larger.
-lto = false
+# Most of the program waits for the network or for someone to click, so it is made small. That also lets the crates share
+# what they have in common, and less of it has to be in memory. More codegen units would make it larger.
+opt-level = "s"
 codegen-units = 1
 strip = true
 
+# What computes a lot stays fast: drawing, letters, pictures, cryptography, and what every message goes through, which is
+# JSON, the database and the search index.
+[profile.release.package."serde_json"]
+opt-level = 3
+[profile.release.package."ruma-common"]
+opt-level = 3
+[profile.release.package."matrix-sdk-common"]
+opt-level = 3
+[profile.release.package."tantivy"]
+opt-level = 3
+[profile.release.package."tantivy-fst"]
+opt-level = 3
+[profile.release.package."tantivy-stacker"]
+opt-level = 3
+[profile.release.package."egui"]
+opt-level = 3
+[profile.release.package."epaint"]
+opt-level = 3
+[profile.release.package."emath"]
+opt-level = 3
+[profile.release.package."ecolor"]
+opt-level = 3
+[profile.release.package."egui_glow"]
+opt-level = 3
+[profile.release.package."skrifa"]
+opt-level = 3
+[profile.release.package."read-fonts"]
+opt-level = 3
+[profile.release.package."harfrust"]
+opt-level = 3
+[profile.release.package."glifo"]
+opt-level = 3
+[profile.release.package."vello_cpu"]
+opt-level = 3
+[profile.release.package."vello_common"]
+opt-level = 3
+[profile.release.package."fearless_simd"]
+opt-level = 3
+[profile.release.package."image"]
+opt-level = 3
+[profile.release.package."png"]
+opt-level = 3
+[profile.release.package."fdeflate"]
+opt-level = 3
+[profile.release.package."zune-jpeg"]
+opt-level = 3
+[profile.release.package."zune-core"]
+opt-level = 3
+[profile.release.package."image-webp"]
+opt-level = 3
+[profile.release.package."gif"]
+opt-level = 3
+[profile.release.package."weezl"]
+opt-level = 3
+[profile.release.package."moxcms"]
+opt-level = 3
+[profile.release.package."libsqlite3-sys"]
+opt-level = 3
+[profile.release.package."aws-lc-sys"]
+opt-level = 3
+[profile.release.package."memchr"]
+opt-level = 3
+[profile.release.package."zlib-rs"]
+opt-level = 3
+[profile.release.package."miniz_oxide"]
+opt-level = 3
+[profile.release.package."aes"]
+opt-level = 3
+[profile.release.package."sha2"]
+opt-level = 3
+[profile.release.package."hmac"]
+opt-level = 3
+[profile.release.package."pbkdf2"]
+opt-level = 3
+[profile.release.package."matrix-sdk-store-encryption"]
+opt-level = 3
+[profile.release.package."curve25519-dalek"]
+opt-level = 3
+[profile.release.package."chacha20"]
+opt-level = 3
+[profile.release.package."poly1305"]
+opt-level = 3
+[profile.release.package."blake3"]
+opt-level = 3
+[profile.release.package."vodozemac"]
+opt-level = 3
+
 [workspace]
-members = [".", "crates/widget-host"]
-default-members = ["."]
+members = [".", "crates/backdrop", "crates/widget-host"]
+default-members = [".", "crates/backdrop"]
 exclude = ["vendor"]
 
 [patch.crates-io]

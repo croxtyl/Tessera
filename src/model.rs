@@ -96,6 +96,8 @@ pub enum Body {
     Status(String),
 }
 
+impl Default for Body { fn default() -> Self { Self::Status(String::new()) } }
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Outcome { /** Too little of the room is loaded to tell. */ #[default] Unknown, Running, Over, Unanswered, /** And by whom. */ Declined(String) }
 
@@ -119,15 +121,35 @@ pub struct Reaction { pub key: String, pub count: usize, pub mine: bool, pub who
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reply { pub event_id: String, pub sender: String, pub text: String }
 
+/// A thread with something new in it, in any room.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FreshThread {
+    pub room: String, pub root: String, /** The name of who began it. */ pub sender: String, /** How it began. */ pub text: String,
+    /** Of the last message. */ pub time_ms: u64, /** How many messages notify. */ pub count: u64, pub mentions: u64,
+    /** The user wrote in it or was mentioned. */ pub mine: bool,
+}
+
+/// The own camera, before joining a call.
+#[derive(Clone, Debug, Default)]
+pub enum Preview { #[default] Off, Seen(std::sync::Arc<Frame>), Failed(String) }
+
 /// Kinds of messages that can be left out.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sort { #[default] Usual, Joins, Picture, Name, Hidden }
+
+/// What a small note tells, so that several of them can be put into one sentence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change { Joined, Left, Invited, Declined, Withdrawn, /** Would like to join. */ Asked, LetIn, Retracted, Denied, Banned, Unbanned, Removed, Name, Picture, Nothing, Pins, Hidden, /** The room itself. */ Created, /** Anything else about the room. */ Setup }
+
+/// A change and whom it is about, which isn't always who made it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note { pub change: Change, pub user: String, pub name: String, pub avatar: Option<String> }
 
 /// Something that moves over the whole conversation when a message arrives.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Effect { Confetti, Fireworks, Rain, Snow, Invaders, Hearts }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Message {
     /// Stable for the lifetime of the timeline, also while sending.
     pub key: String,
@@ -138,6 +160,8 @@ pub struct Message {
     pub time_ms: u64,
     pub body: Body,
     pub sort: Sort,
+    /// For those that can be put together with others.
+    pub note: Option<Box<Note>>,
     pub effect: Option<Effect>,
     pub mine: bool,
     pub editable: bool,
@@ -351,6 +375,9 @@ pub struct State {
     pub devices: Vec<Device>,
     pub search: Search,
     pub threads: Vec<ThreadRow>,
+    /// Unread ones of all rooms.
+    pub fresh_threads: Vec<FreshThread>,
+    pub preview: Preview,
     /// The pinned messages, or the surroundings of an older one.
     pub pinned: Vec<Row>,
     pub details: Details,

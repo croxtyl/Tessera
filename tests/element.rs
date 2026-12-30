@@ -342,7 +342,7 @@ fn trust_and_keys() {
         see(&zoe, "low priority", |s| s.rooms.iter().any(|x| x.id == room && x.low_priority && !x.favourite).then_some(()));
         zoe.send(Command::Account(account::Action::Ignore { user: "@spam:tessera.test".into(), on: true }));
         el.until("the ignored person", "T.cli.getIgnoredUsers().includes('@spam:tessera.test')");
-        zoe.send(Command::SetNotify { room: room.clone(), level: Notify::Nothing });
+        zoe.send(Command::SetNotify { room: room.clone(), level: Some(Notify::Nothing) });
         el.until("a muted room", &format!("T.cli.pushRules.global.override.concat(T.cli.pushRules.global.room??[]).some(x=>x.enabled&&(x.rule_id==={room:?}||x.conditions?.some(c=>c.pattern==={room:?})))"));
         no_errors(&[&zoe]);
     });

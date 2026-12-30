@@ -15,6 +15,7 @@ mod web;
 mod widgets;
 mod security;
 mod people;
+mod threads;
 mod calls;
 pub mod session;
 
@@ -36,7 +37,7 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::{sync_service::{self, SyncService}, timeline::{TimelineItem, LatestEventValue, RoomExt, Timeline as SdkTimeline, TimelineDetails, TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus}};
-use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, time::Duration};
+use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
 use tokio::{sync::mpsc, task::JoinHandle};
 
 #[derive(Clone, Debug)]
@@ -102,7 +103,8 @@ pub enum Command {
     /// Makes the other one wait in a direct call.
     HoldCall(bool),
     Browse { query: String, server: String },
-    SetNotify { room: String, level: Notify },
+    /// Without a level it is the one from the account's settings.
+    SetNotify { room: String, level: Option<Notify> },
     LeaveCall,
     /// Another person, or with `None` this session.
     Verify(Option<String>),
@@ -177,6 +179,8 @@ pub enum Command {
     Knock { room: String, reason: String },
     /// Lists microphones, speakers and cameras.
     FindDevices,
+    /// Shows what the camera in the settings sees.
+    Preview(bool),
     StartDirectCall { room: String, video: bool },
     AnswerDirectCall,
     OpenWidget { room: String, widget: Widget },
@@ -192,22 +196,28 @@ type Repaint = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone)]
 struct Shared { state: Arc<Mutex<State>>, repaint: Repaint, input: InputFactory, /** No sound devices, for tests. */ silent: bool, line: legacy::Line, offer: Arc<Mutex<Option<legacy::Offer>>>, widget: widgets::Answer, /** The server no longer knows this session. */ over: Arc<tokio::sync::Notify>, /** Rooms or their members are different now. */ people: Arc<tokio::sync::watch::Sender<()>>,
     /** The call that is running, or saying goodbye. */ call: Arc<Mutex<Option<mpsc::UnboundedSender<Control>>>>,
-    /** For work beside the others that leads to another command. */ commands: mpsc::WeakUnboundedSender<Command>, digits: link::Digits }
+    /** For work beside the others that leads to another command. */ commands: mpsc::WeakUnboundedSender<Command>, digits: link::Digits,
+    /** Whether somebody uses the window. */ focus: Arc<tokio::sync::watch::Sender<bool>>, /** Told about every change. */ stirred: Arc<tokio::sync::Notify> }
 
 impl Shared {
     fn update(&self, f: impl FnOnce(&mut State)) {
         f(&mut self.state.lock().unwrap());
-        (self.repaint)();
+        self.stir();
     }
 
     /// As [`Self::update`], but only draws again if something is different afterwards, which the closure tells.
     fn change(&self, f: impl FnOnce(&mut State) -> bool) {
         let changed = f(&mut self.state.lock().unwrap());
-        if changed { (self.repaint)(); }
+        if changed { self.stir(); }
     }
+
+    fn stir(&self) { self.stirred.notify_one(); (self.repaint)(); }
 
     fn then(&self, command: Command) { if let Some(tx) = self.commands.upgrade() { let _ = tx.send(command); } }
 }
+
+/// Waits until somebody uses the window, or nobody does any more.
+async fn used(focus: &mut tokio::sync::watch::Receiver<bool>, on: bool) { let _ = focus.wait_for(|now| *now == on).await; }
 
 /// What goes to the call itself.
 fn control(command: Command) -> Result<Control, Box<Command>> {
@@ -242,7 +252,7 @@ impl Backend {
     fn launch(repaint: impl Fn() + Send + Sync + 'static, input: InputFactory, silent: bool) -> Self {
         crate::call::prepare();
         let (tx, rx) = mpsc::unbounded_channel();
-        let shared = Shared { state: Arc::default(), repaint: Arc::new(repaint), input, silent, line: Default::default(), offer: Arc::default(), widget: Default::default(), over: Arc::default(), people: Arc::new(tokio::sync::watch::channel(()).0), call: Arc::default(), commands: tx.downgrade(), digits: Default::default() };
+        let shared = Shared { state: Arc::default(), repaint: Arc::new(repaint), input, silent, line: Default::default(), offer: Arc::default(), widget: Default::default(), over: Arc::default(), people: Arc::new(tokio::sync::watch::channel(()).0), call: Arc::default(), commands: tx.downgrade(), digits: Default::default(), focus: Arc::new(tokio::sync::watch::channel(false).0), stirred: Arc::default() };
         // Known before the first picture is drawn.
         if let Ok(dir) = session::data_dir() { shared.state.lock().unwrap().settings = crate::settings::load(&dir); }
         let worker = shared.clone();
@@ -260,7 +270,10 @@ impl Backend {
     /// Something to do that came from outside the window.
     pub fn ask(&self, ask: Ask) { self.shared.update(|s| s.ask = Some(ask)); }
 
-    pub fn set_focused(&self, focused: bool) { self.shared.state.lock().unwrap().focused = focused; }
+    pub fn set_focused(&self, focused: bool) {
+        self.shared.state.lock().unwrap().focused = focused;
+        self.shared.focus.send_if_modified(|f| std::mem::replace(f, focused) != focused);
+    }
 
     /// Muting and hanging up go straight to the call, and never wait for what was asked before.
     pub fn send(&self, command: Command) {
@@ -279,7 +292,7 @@ impl Drop for Task { fn drop(&mut self) { self.0.abort(); } }
 
 struct Open { timeline: Arc<SdkTimeline>, _tasks: Vec<Task> }
 
-struct Session { client: Client, sync: Arc<SyncService>, room: Option<Open>, thread: Option<Open>, player: Arc<Mutex<Playing>>, recorder: Option<media::Recorder>, widget: Option<Task>, /** Signing in another device. */ link: Option<Task>, active: security::Active, _tasks: Vec<Task> }
+struct Session { client: Client, sync: Arc<SyncService>, room: Option<Open>, thread: Option<Open>, player: Arc<Mutex<Playing>>, recorder: Option<media::Recorder>, widget: Option<Task>, /** Signing in another device. */ link: Option<Task>, preview: crate::call::preview::Preview, active: security::Active, _tasks: Vec<Task> }
 
 /// The number grows with everything that is played, so that a slow download can't replace something newer.
 #[derive(Default)]
@@ -367,43 +380,55 @@ async fn outside(shared: Shared) {
     let asked: desktop::Asked = { let shared = shared.clone(); Arc::new(move |ask| shared.update(|s| s.ask = Some(ask))) };
     let _door = desktop::listen(asked.clone()).await;
     let badge = desktop::Badge::new().await;
-    let (mut tray, mut last, mut gone) = (None::<desktop::Tray>, None, 0);
-    let (mut tick, mut turn) = (tokio::time::interval(Duration::from_millis(1000)), 0u32);
-    let mut looked = None::<std::time::Instant>;
-    let (mut calling, mut tidy) = (false, 30u32);
+    let (mut tray, mut last, mut calling, mut updated) = (None::<desktop::Tray>, None, false, None::<Instant>);
+    // Since when no panel shows icons, and when to look again. A panel that only restarts is back within seconds.
+    let (begun, mut away, mut look) = (Instant::now(), None::<Instant>, Instant::now());
+    // What was freed stays with the program unless it is asked for. Signing in and calls leave the most behind.
+    let mut tidy = Some(begun + Duration::from_secs(30));
     loop {
-        tick.tick().await;
-        turn = turn.wrapping_add(1);
-        // What was freed stays with the program unless it is asked for. Signing in and calls leave the most behind, and what
-        // a call used is only let go of a moment after its end.
-        let now = shared.state.lock().unwrap().call.is_some();
-        if calling && !now { tidy = turn.wrapping_add(5); }
-        calling = now;
-        if turn == tidy || turn % 60 == 0 { tokio::task::spawn_blocking(crate::desktop::give_back); }
-        if shared.state.lock().unwrap().settings.updates && looked.is_none_or(|l| l.elapsed().as_secs() > 86_400) {
-            looked = Some(std::time::Instant::now());
+        let turn = Instant::now();
+        let (wanted, call, updates, now) = {
+            let s = shared.state.lock().unwrap();
+            let rooms = || s.rooms.iter().filter(|r| !r.muted);
+            (s.settings.tray, s.call.is_some(), s.settings.updates, (rooms().any(|r| r.unread > 0 || r.marked_unread || r.membership == Membership::Invited), rooms().map(|r| r.mentions).sum::<u64>()))
+        };
+        // What a call used is only let go of a moment after its end.
+        if calling && !call { tidy = Some(turn + Duration::from_secs(5)); }
+        calling = call;
+        if tidy.is_some_and(|t| t <= turn) { tidy = None; tokio::task::spawn_blocking(crate::desktop::give_back); }
+        if updates && updated.is_none_or(|l| l.elapsed().as_secs() > 86_400) {
+            updated = Some(turn);
             let status = shared.clone();
             tokio::spawn(async move { match web::newer().await { Ok(found) => status.update(|s| s.update = found), Err(e) => tracing::info!("couldn't look for a newer version: {e:#}") } });
         }
-        let (wanted, now) = {
-            let s = shared.state.lock().unwrap();
-            let rooms = || s.rooms.iter().filter(|r| !r.muted);
-            (s.settings.tray, (rooms().any(|r| r.unread > 0 || r.marked_unread || r.membership == Membership::Invited), rooms().map(|r| r.mentions).sum::<u64>()))
-        };
+        let shown = desktop::tray_shown();
+        if look <= turn {
+            away = if !wanted || badge.tray_host().await { None } else { away.or(Some(turn)) };
+            // The desktop itself may only be starting.
+            look = turn + Duration::from_secs(match away { Some(_) if begun.elapsed().as_secs() < 30 => 1, Some(_) => 10, None => 30 });
+        }
         match (&mut tray, wanted) {
-            (None, true) => { tray = Some(desktop::Tray::start(asked.clone()).await); last = None; }
+            // Nobody would show it.
+            (None, true) if away.is_none() => { tray = Some(desktop::Tray::start(asked.clone()).await); last = None; }
             (Some(t), false) => { t.stop().await; tray = None; }
-            (Some(t), true) if t.missing() => { *t = desktop::Tray::start(asked.clone()).await; last = None; }
+            (Some(t), true) if t.missing() && away.is_none() => { *t = desktop::Tray::start(asked.clone()).await; last = None; }
             _ => {}
         }
-        // A panel that only restarts is back within seconds.
-        if turn % 5 == 1 { gone = if badge.tray_host().await { 0 } else { gone + 5 }; }
-        if let Some(t) = &tray { t.visible(gone < 10); }
+        if let Some(t) = &tray { t.visible(away.is_none_or(|a| a.elapsed().as_secs() < 10)); }
+        // The window, or what waits in its place, has to know whether it can be hidden.
+        if shown != desktop::tray_shown() { (shared.repaint)(); }
         if last != Some(now) {
             last = Some(now);
             if let Some(t) = &tray { t.show(now.0, now.1).await; }
             badge.show(now.1).await;
         }
+        // Sleeps until something changed, but does all this once a second at most.
+        let next = tidy.map_or(look, |t| t.min(look));
+        tokio::select! {
+            () = shared.stirred.notified() => { tidy.get_or_insert(turn + Duration::from_secs(60)); }
+            () = tokio::time::sleep_until(next.into()) => {}
+        }
+        tokio::time::sleep_until((turn + Duration::from_secs(1)).into()).await;
     }
 }
 
@@ -576,7 +601,7 @@ impl Session {
         let status = shared.clone();
         let running = sync.clone();
         tasks.push(Task(tokio::spawn(async move {
-            let (mut failed, mut in_a_row) = (None::<std::time::Instant>, 0u32);
+            let (mut failed, mut in_a_row) = (None::<Instant>, 0u32);
             while let Some(state) = states.next().await {
                 let connection = match state {
                     sync_service::State::Running => Connection::Online,
@@ -593,7 +618,7 @@ impl Session {
                 // The sync service starts again as soon as the server can be reached at
                 // all, so a sync that keeps failing would be repeated without a pause.
                 in_a_row = if failed.is_some_and(|f| f.elapsed() < Duration::from_secs(60)) { in_a_row + 1 } else { 0 };
-                failed = Some(std::time::Instant::now());
+                failed = Some(Instant::now());
                 if in_a_row > 2 || matches!(state, sync_service::State::Error(_) | sync_service::State::Terminated) {
                     running.stop().await;
                     tokio::time::sleep(Duration::from_secs(5 << in_a_row.saturating_sub(2).min(4))).await;
@@ -604,18 +629,30 @@ impl Session {
 
         // Reads three months of every room for the search. That can be hundreds of megabytes and keeps the store
         // busy, so it only happens while nobody uses the window, and stops as soon as someone does.
-        let (reader, status, pause) = (client.clone(), shared.clone(), if shared.silent { 1 } else { 30 });
+        // It always goes through all rooms, so it is remembered when that was done, and waits longer each time it was stopped.
+        let (reader, status, mut pause) = (client.clone(), shared.clone(), if shared.silent { 1 } else { 30 });
         tasks.push(Task(tokio::spawn(async move {
-            let used = || status.state.lock().unwrap().focused;
+            const DONE: &[u8] = b"tessera.history-read";
+            const DAY: u64 = 24 * 60 * 60 * 1000;
+            let mut focus = status.focus.subscribe();
             loop {
-                let mut quiet = 0;
-                while quiet < pause { let step = pause.min(5); tokio::time::sleep(Duration::from_secs(step)).await; quiet = if used() { 0 } else { quiet + step }; }
-                let Some(cache) = reader.event_cache() else { continue };
-                tokio::select! {
-                    () = cache.run_search_backfill(matrix_sdk::event_cache::SearchBackfillStrategy::Foreground) => tokio::time::sleep(Duration::from_secs(6 * 60 * 60)).await,
-                    // What was read so far is kept.
-                    () = async { while !used() { tokio::time::sleep(Duration::from_millis(500)).await; } } => {}
-                }
+                let done = reader.state_store().get_custom_value(DONE).await.ok().flatten().and_then(|at| Some(u64::from_le_bytes(at.try_into().ok()?)));
+                // A clock that was wrong then doesn't put it off forever.
+                let left = done.map_or(0, |at| (at + DAY).saturating_sub(millis())).min(DAY);
+                // In parts, as time doesn't pass here while the computer sleeps.
+                if left > 0 { tokio::time::sleep(Duration::from_millis(left.min(DAY / 24))).await; continue; }
+                used(&mut focus, false).await;
+                tokio::select! { () = tokio::time::sleep(Duration::from_secs(pause)) => {} () = used(&mut focus, true) => continue }
+                let whole = match reader.event_cache() {
+                    None => false,
+                    Some(cache) => tokio::select! {
+                        () = cache.run_search_backfill(matrix_sdk::event_cache::SearchBackfillStrategy::Foreground) => status.state.lock().unwrap().connection == Connection::Online,
+                        // What was read so far is kept.
+                        () = used(&mut focus, true) => false,
+                    },
+                };
+                if whole && let Err(e) = reader.state_store().set_custom_value_no_read(DONE, millis().to_le_bytes().to_vec()).await { tracing::warn!("couldn't note that the history was read: {e}"); }
+                pause = (pause * 4).min(60 * 60);
             }
         })));
 
@@ -656,7 +693,7 @@ impl Session {
         tasks.push(Task(tokio::spawn(async move {
             use tokio::sync::broadcast::error::{RecvError, TryRecvError};
             let mut updates = owner.room_info_notable_update_receiver();
-            let (mut slow, mut language, mut fresh) = (Slow::new(), String::new(), std::time::Instant::now());
+            let (mut slow, mut language, mut fresh) = (Slow::new(), String::new(), Instant::now());
             let mut watched = std::collections::HashSet::new();
             let turns = Arc::new(tokio::sync::Semaphore::new(4));
             loop {
@@ -673,11 +710,11 @@ impl Session {
                         });
                     }
                 }
-                let begun = std::time::Instant::now();
+                let begun = Instant::now();
                 // Some of it is kept as text in the user's language.
                 let wanted = status.state.lock().unwrap().settings.language.clone();
                 // And a person can get another picture without any news about the room.
-                if wanted != language || fresh.elapsed() > Duration::from_secs(60) { language = wanted; fresh = std::time::Instant::now(); slow.clear(); }
+                if wanted != language || fresh.elapsed() > Duration::from_secs(60) { language = wanted; fresh = Instant::now(); slow.clear(); }
                 let (rooms, children) = room_rows(&owner, &mut slow).await;
                 let pause = (begun.elapsed() * 4).clamp(Duration::from_millis(200), Duration::from_secs(2));
                 status.change(|s| {
@@ -707,6 +744,7 @@ impl Session {
         tasks.push(Task(tokio::spawn(people::around(client.clone(), shared.clone()))));
         tasks.push(Task(tokio::spawn(people::tell(client.clone(), shared.clone()))));
         tasks.push(Task(tokio::spawn(people::verified(client.clone(), shared.clone()))));
+        tasks.push(Task(tokio::spawn(threads::watch(client.clone(), shared.clone()))));
         client.register_notification_handler({ let shared = shared.clone(); move |n, room, _| notify(shared.clone(), n, room) }).await;
         client.add_event_handler({ let shared = shared.clone(); move |event: matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>, room: Room| {
             let shared = shared.clone();
@@ -714,11 +752,14 @@ impl Session {
         } });
 
         sync.start().await;
-        Ok(Self { client, sync, room: None, thread: None, player: Arc::default(), recorder: None, widget: None, link: None, active, _tasks: tasks })
+        Ok(Self { client, sync, room: None, thread: None, player: Arc::default(), recorder: None, widget: None, link: None, preview: Default::default(), active, _tasks: tasks })
     }
 
     /// Makes sure that no other call is running.
-    async fn free(&self, shared: &Shared) -> Result<()> {
+    async fn free(&mut self, shared: &Shared) -> Result<()> {
+        // The call opens the camera itself.
+        self.preview.release().await;
+        shared.change(|s| !matches!(std::mem::take(&mut s.preview), Preview::Off));
         let old = shared.call.lock().unwrap().clone();
         let Some(old) = old.filter(|c| !c.is_closed()) else { return Ok(()) };
         // One that only says goodbye is over in a moment.
@@ -947,6 +988,15 @@ impl Session {
                 let settings = shared.state.lock().unwrap().settings.clone();
                 *shared.call.lock().unwrap() = Some(legacy::start(self.client.clone(), self.room(&offer.room)?, shared.line.clone(), Some(offer.clone()), offer.video, (shared.input)(), settings, shown(shared)));
             }
+            Command::Preview(true) => {
+                let (status, settings) = (shared.clone(), shared.state.lock().unwrap().settings.clone());
+                self.preview.start(&settings, shared.silent, move |live, seen| status.change(|s| {
+                    if !live.load(std::sync::atomic::Ordering::Relaxed) { return false; }
+                    s.preview = match seen { Ok(frame) => Preview::Seen(frame), Err(reason) => { tracing::info!("no picture of the camera: {reason}"); Preview::Failed(reason) } };
+                    true
+                }));
+            }
+            Command::Preview(false) => { self.preview.stop(); shared.change(|s| !matches!(std::mem::take(&mut s.preview), Preview::Off)); }
             Command::FindDevices => if !shared.silent { let status = shared.clone(); background(shared, async move { let found = tokio::task::spawn_blocking(engine::hardware).await?; status.update(|s| s.hardware = found); Ok(()) }); },
             Command::Knock { room, reason } => {
                 let (client, status, room) = (self.client.clone(), shared.clone(), matrix_sdk::ruma::OwnedRoomOrAliasId::try_from(room)?);
@@ -1121,11 +1171,12 @@ impl Session {
             }
             Command::SetNotify { room, level } => {
                 use matrix_sdk::notification_settings::RoomNotificationMode as Mode;
-                let mode = match level { Notify::All => Mode::AllMessages, Notify::Mentions => Mode::MentionsAndKeywordsOnly, Notify::Nothing => Mode::Mute };
+                let mode = level.map(|l| match l { Notify::All => Mode::AllMessages, Notify::Mentions => Mode::MentionsAndKeywordsOnly, Notify::Nothing => Mode::Mute });
                 let (target, client, status) = (self.room(&room)?, self.client.clone(), shared.clone());
                 background(shared, async move {
-                client.notification_settings().await.set_room_notification_mode(target.room_id(), mode).await?;
-                status.update(|s| if let Some(r) = s.rooms.iter_mut().find(|r| r.id == room) { r.notify = Some(level); r.muted = level == Notify::Nothing; });
+                let rules = client.notification_settings().await;
+                match mode { Some(mode) => rules.set_room_notification_mode(target.room_id(), mode).await?, None => { rules.delete_user_defined_room_rules(target.room_id()).await?; target.clear_user_defined_notification_mode(); } }
+                status.update(|s| if let Some(r) = s.rooms.iter_mut().find(|r| r.id == room) { r.notify = level; r.muted = level == Some(Notify::Nothing); });
                 Ok(())
                 });
             }

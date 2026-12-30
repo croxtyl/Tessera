@@ -1,0 +1,3 @@
+This file makes Tessera portable: as long as it lies next to tessera.exe, your account, messages and settings are kept
+in the folder "data" beside it, and nothing about them in Windows. The session's secrets are then in a file in that
+folder too, so whoever has the folder has your account. Without this file they are kept in your user profile.
