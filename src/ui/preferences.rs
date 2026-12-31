@@ -106,10 +106,11 @@ impl Interface {
                             for (label, value) in [(t("Version"), env!("CARGO_PKG_VERSION")), (t("Account"), &state.me.user_id), (t("Session"), &state.me.device_id), (t("Homeserver"), &state.me.homeserver)] { ui.horizontal(|ui| { ui.label(RichText::new(label).color(p.muted)); ui.add(egui::Label::new(value).selectable(true)); }); }
                             ui.horizontal(|ui| {
                                 ui.label(RichText::new(t("License")).color(p.muted));
-                                ui.label("AGPL-3.0-or-later");
+                                if ui.link("AGPL-3.0-or-later").clicked() { let _ = open::that_detached("https://www.gnu.org/licenses/agpl-3.0.html"); }
                                 if ui.link(t("Source code")).clicked() { let _ = open::that_detached(env!("CARGO_PKG_REPOSITORY")); }
                             });
                             ui.label(RichText::new(t("Free software that comes without any warranty.")).color(p.muted));
+                            ui.add(egui::Label::new(RichText::new("© 2026 the Tessera authors. Icons, colours, measures and some texts: © Element Creations Ltd., New Vector Ltd., Vector Creations Ltd., OpenMarket Ltd.").small().color(p.muted)).wrap());
                             ui.add_space(8.0);
                             switch(ui, &mut settings.updates, t("Look for newer versions once a day"), "");
                         }
@@ -407,6 +408,7 @@ fn general(ui: &mut Ui, settings: &mut Settings, state: &State, out: &mut Vec<Co
     switch(ui, &mut view.big_emoji, t("Enable big emoji in chat"), "");
     switch(ui, &mut view.reaction_pictures, t("Render custom images in reactions"), "");
     switch(ui, &mut view.newest_after_sending, t("Jump to the bottom of the timeline when you send a message"), "");
+    switch(ui, &mut view.older_by_itself, t("Load older messages by themselves while scrolling up"), t("Otherwise there is a button for that above the oldest message."));
     headline(ui, t("Moderation and safety"));
     let mut faces = state.common.invite_pictures;
     if switch(ui, &mut faces, t("Show pictures of rooms I'm invited to"), "").changed() { out.push(Command::Common(Common::InvitePictures(faces))); }

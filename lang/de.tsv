@@ -1102,3 +1102,9 @@ were unbanned {} times	wurden {}-mal entsperrt
 {} and {} others	{} und {} weitere
 {} created and configured the room.	{} hat den Raum erstellt und eingerichtet.
 {} created this DM.	{} hat diese Direktnachricht erstellt.
+Preparing…	Vorbereitung…
+Almost done…	Fast fertig…
+Uploading {}	{} wird hochgeladen
+the file is larger than this server allows	Die Datei ist größer, als dieser Server erlaubt
+Load older messages by themselves while scrolling up	Ältere Nachrichten beim Hochscrollen von selbst laden
+Otherwise there is a button for that above the oldest message.	Sonst gibt es dafür einen Knopf über der ältesten Nachricht.

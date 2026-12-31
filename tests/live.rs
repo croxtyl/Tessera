@@ -715,6 +715,8 @@ fn lists_zones_polls_and_files() {
     let poll = wait(&ann, "the poll", |s| body(s, |m| if matches!(&m.body, Body::Poll(_)) { m.event_id.clone() } else { None }));
     compose(compose::Action::EndPoll(poll.clone()));
     wait(&ann, "the end of the poll", |s| body(s, |m| if let Body::Poll(p) = &m.body { p.closed.then_some(()) } else { None }));
+    // The list comes from the server, which may not know yet.
+    wait(&ben, "the end of the poll", |s| body(s, |m| if let Body::Poll(p) = &m.body { p.closed.then_some(()) } else { None }));
     ann.send(Command::Room { room: room.clone(), action: rooms::Action::Polls });
     let found = wait(&ann, "past polls", |s| s.polls.clone().filter(|p| !p.2));
     assert_eq!(found.1.iter().map(|p| (p.question.as_str(), p.closed, p.event_id.as_str())).collect::<Vec<_>>(), [("Which day?", true, poll.as_str())]);
@@ -1210,5 +1212,65 @@ fn threads_of_all_rooms_levels_and_the_lobby() {
     std::thread::sleep(Duration::from_secs(1));
     let ann = start(&root.join("a"));
     wait(&ann, "the thread after a new start", |s| (s.fresh_threads.len() == 1 && s.fresh_threads[0].root == other).then_some(()));
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A file shows how far it is while it is sent, and nothing else waits for it. One can stop it, and send it again when that failed.
+/// `TESSERA_TEST_HS` has to be behind something that slows uploads down to about 3 MB per second.
+/// The system takes several megabytes at once from a program on the same computer, so the file is larger than that.
+#[test]
+#[ignore = "needs a homeserver behind a slow line"]
+fn files_on_their_way() {
+    let root = std::env::temp_dir().join(format!("tessera-uploads-{}", std::process::id()));
+    for encrypted in [true, false] {
+        let (ann, ben, _) = pair(&root.join(encrypted.to_string()), encrypted, false);
+        let make = |name: &str, size: usize| { let path = root.join(name); std::fs::write(&path, vec![7u8; size]).unwrap(); path };
+        let send = |path: &std::path::PathBuf, thread| ann.send(Command::Compose { action: tessera::backend::compose::Action::File { path: path.clone(), caption: String::new(), clean: true }, reply_to: None, thread });
+        let named = |s: &State, name: &str| s.timeline.rows.iter().any(|r| matches!(r, Row::Message(m) if matches!(&m.body, Body::Media { media, .. } if media.name == name)));
+        let big = make("big.bin", 12_000_000);
+        send(&big, false);
+        // Seen at once, and then again and again further along.
+        wait_for(&ann, 2, "the upload", |s| (s.uploads.len() == 1).then_some(()));
+        let (mut steps, mut said) = (Vec::new(), false);
+        ann.send(Command::Send { text: "meanwhile".into(), reply_to: None, thread: false });
+        // Never both, and never neither.
+        wait_for(&ann, 60, "the message", |s| {
+            let up = s.uploads.first();
+            if let Some(u) = up.filter(|u| u.total > 0) && steps.last() != Some(&u.sent) { steps.push(u.sent); }
+            assert!(up.is_some() != named(s, "big.bin"), "{:?}", s.uploads);
+            said |= up.is_some_and(|u| u.event_id.is_none()) && find(s, "meanwhile").is_some_and(|m| m.delivery == Delivery::Sent);
+            up.is_none().then_some(())
+        });
+        assert!(steps.len() > 5 && steps.is_sorted(), "{steps:?}");
+        assert!(said, "the text waited for the file");
+        wait(&ben, "the file", |s| named(s, "big.bin").then_some(()));
+        // Stopped.
+        send(&big, false);
+        let id = wait(&ann, "some of it", |s| s.uploads.first().filter(|u| u.sent > 100_000).map(|u| u.id));
+        ann.send(Command::StopUpload(id));
+        wait(&ann, "nothing", |s| s.uploads.is_empty().then_some(()));
+        // Failed, and sent again.
+        let gone = root.join("later.txt");
+        let _ = std::fs::remove_file(&gone);
+        send(&gone, false);
+        let id = wait(&ann, "the failure", |s| s.uploads.first().filter(|u| u.error.is_some()).map(|u| u.id));
+        assert_eq!(ann.state().error, None);
+        make("later.txt", 1_000);
+        ann.send(Command::RetryUpload(id));
+        wait(&ben, "the second attempt", |s| named(s, "later.txt").then_some(()));
+        wait(&ann, "nothing left", |s| s.uploads.is_empty().then_some(()));
+        // In a thread it stays there.
+        let first = wait(&ann, "the message", |s| find(s, "meanwhile").and_then(|m| m.event_id.clone()));
+        ann.send(Command::OpenThread(first.clone()));
+        wait(&ann, "the thread", |s| s.thread.as_ref().filter(|t| !t.1.loading).map(|_| ()));
+        send(&make("inside.txt", 1_000), true);
+        wait(&ann, "the file in the thread", |s| s.thread.as_ref().filter(|t| t.1.rows.iter().any(|r| matches!(r, Row::Message(m) if matches!(&m.body, Body::Media { media, .. } if media.name == "inside.txt")))).map(|_| ()));
+        wait(&ben, "the thread's summary", |s| find(s, "meanwhile").filter(|m| m.thread_replies == 1).map(|_| ()));
+        assert!(!named(&ann.state(), "inside.txt") && !named(&ben.state(), "inside.txt"));
+        // Two seconds are enough for a second copy to come.
+        std::thread::sleep(Duration::from_secs(2));
+        let count = ben.state().timeline.rows.iter().filter(|r| matches!(r, Row::Message(m) if matches!(&m.body, Body::Media { media, .. } if media.name == "big.bin"))).count();
+        assert_eq!(count, 1, "the stopped one came anyway");
+    }
     let _ = std::fs::remove_dir_all(root);
 }

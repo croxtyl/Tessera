@@ -303,6 +303,8 @@ impl Interface {
                         composer.focus = true;
                         // The caption and the reply belong to the first file.
                         for (i, path) in paths.drain(..).enumerate() { out.push(Command::Compose { action: compose::Action::File { path, caption: if i == 0 { caption.trim().into() } else { String::new() }, clean: state.settings.writing.clean_pictures }, reply_to: reply_to.take(), thread: *thread }); }
+                        // Among older messages one wouldn't see how far they are.
+                        if !*thread && state.timeline.focus.is_some() { out.push(Command::OpenRoom(state.timeline.room.clone())); }
                         done = true;
                     }
                 }

@@ -60,7 +60,13 @@ pub struct Interface {
     later: bool,
     /// The room, how many messages are pinned there, and which of them the banner shows.
     pin: (String, usize, usize),
+    /// Since when the server can't be reached, if it can't.
+    away: Option<f64>,
 }
+
+/// The server's sync ends every now and then and begins anew within about a second. Nobody has to know, so only what lasts
+/// for so many seconds is told.
+const PATIENCE: f64 = 10.0;
 
 /// Pictures that are ready to draw, and the ones to ask for.
 struct Pictures<'a> { state: &'a State, textures: &'a mut HashMap<String, (u64, TextureHandle)>, drawn: &'a mut Vec<String>, wanted: Vec<(String, u32)>, /** Asks for nothing, while something out of sight is measured. */ quiet: bool, now: u64 }
@@ -104,7 +110,7 @@ impl Interface {
     pub fn drawn(&mut self) -> Vec<String> { std::mem::take(&mut self.drawn) }
 
     /// Forgets what belonged to a window that is gone.
-    pub fn new_window(&mut self) { self.textures.clear(); self.applied = None; self.stage.told = None; self.watching = None; }
+    pub fn new_window(&mut self) { self.textures.clear(); self.applied = None; self.stage.told = None; self.watching = None; self.away = None; }
 
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> Vec<Command> {
         let mut out = Vec::new();
@@ -125,6 +131,8 @@ impl Interface {
 
     fn apply(&mut self, ctx: &egui::Context, settings: &crate::settings::Settings) {
         if self.applied.as_ref() == Some(settings) { return; }
+        // Older messages may come between two attempts to draw the same picture. With two at most, it would be shown at the wrong place then.
+        ctx.options_mut(|o| o.max_passes = const { std::num::NonZeroUsize::new(4).unwrap() });
         ctx.set_theme(match settings.look { Look::System => egui::ThemePreference::System, Look::Dark => egui::ThemePreference::Dark, Look::Light => egui::ThemePreference::Light });
         // Leaves zooming alone until it is set here.
         if self.applied.as_ref().map_or(settings.zoom != 1.0, |a| a.zoom != settings.zoom) { ctx.set_zoom_factor(settings.zoom.clamp(0.6, 2.5)); }
@@ -346,10 +354,11 @@ impl Interface {
 
     fn layout(&mut self, ui: &mut Ui, state: &State, pics: &mut Pictures, out: &mut Vec<Command>) {
         let p = palette(ui.ctx());
+        let cut_off = self.cut_off(ui, state);
         if let Some(error) = &state.error { bar(ui, "error", Tone::Bad, &i18n::said(error), false, |ui| if text_button(ui, t("Dismiss")) { out.push(Command::ClearError); }); }
         else if let Some(notice) = &state.notice { bar(ui, "notice", Tone::Good, &i18n::said(notice), false, |ui| if text_button(ui, t("Dismiss")) { out.push(Command::ClearNotice); }); }
-        else if state.connection == Connection::Offline { bar(ui, "offline", Tone::Bad, t("You're offline. Messages will be sent when the connection returns."), false, |_| {}); }
-        else if state.connection != Connection::Online { bar(ui, "connecting", Tone::Info, t("Connecting…"), false, |_| {}); }
+        else if cut_off && state.connection == Connection::Offline { bar(ui, "offline", Tone::Bad, t("You're offline. Messages will be sent when the connection returns."), false, |_| {}); }
+        else if cut_off { bar(ui, "connecting", Tone::Info, t("Connecting…"), false, |_| {}); }
         if let Some((version, page)) = &state.update { bar(ui, "update", Tone::Info, &tf("Tessera {} is out.", &[version]), false, |ui| {
             if text_button(ui, t("Open the download page")) { ui.ctx().open_url(egui::OpenUrl::new_tab(page)); }
             if text_button(ui, t("Dismiss")) { out.push(Command::ClearUpdate); }
@@ -400,8 +409,9 @@ impl Interface {
             if door { return self.door(ui, room, state, pics, out); }
             if self.looking.open { return self.found(ui, room, state, pics, out); }
             self.composer(ui, false, if room.encrypted { t("Send a message…") } else { t("Send an unencrypted message…") }, state, pics, out);
-            if !state.timeline.typing.is_empty() && state.settings.view.typing {
-                Panel::bottom("typing").show_separator_line(false).frame(Frame::new().inner_margin(Margin { left: 82, right: 18, top: 0, bottom: 4 })).show(ui, |ui| ui.label(RichText::new(typing(&state.timeline.typing)).small().color(p.muted)));
+            // Its place is kept while nobody types, or the conversation would go up and down each time.
+            if state.settings.view.typing {
+                Panel::bottom("typing").show_separator_line(false).exact_size(20.0).frame(Frame::new().inner_margin(Margin { left: 82, right: 18, top: 0, bottom: 4 })).show(ui, |ui| if !state.timeline.typing.is_empty() { ui.add(egui::Label::new(RichText::new(typing(&state.timeline.typing)).small().color(p.muted)).truncate()); });
             }
             for changed in &state.changed {
                 let words = tf(if changed.verified { "The identity of {} was reset, although you had verified it. Verify them again, or go on without that." } else { "The identity of {} was reset. Ask them about it if you didn't expect that." }, &[&changed.name]);
@@ -417,6 +427,15 @@ impl Interface {
             self.effects.paint(ui, ui.max_rect());
         }); }
         if let Some(link) = link { self.follow(ui.ctx(), &link, state, out); }
+    }
+
+    /// Whether the server couldn't be reached for a while.
+    fn cut_off(&mut self, ui: &Ui, state: &State) -> bool {
+        if state.connection == Connection::Online { self.away = None; return false; }
+        let now = ui.input(|i| i.time);
+        let left = PATIENCE - (now - *self.away.get_or_insert(now));
+        if left > 0.0 { ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left)); }
+        left <= 0.0
     }
 
     /// What the account wants to know, on a card at the upper left. The most urgent one comes first.

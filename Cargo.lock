@@ -8799,6 +8799,7 @@ dependencies = [
  "egui_kittest",
  "egui_system_font_provider",
  "emojis",
+ "eyeball",
  "eyeball-im",
  "fontdb",
  "futures-util",

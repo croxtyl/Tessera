@@ -1102,3 +1102,9 @@ were unbanned {} times	recuperaron el acceso {} veces
 {} and {} others	{} y otras {} personas
 {} created and configured the room.	{} creó y configuró la sala.
 {} created this DM.	{} creó este mensaje directo.
+Preparing…	Preparando…
+Almost done…	Casi listo…
+Uploading {}	Subiendo {}
+the file is larger than this server allows	el archivo es más grande de lo que permite este servidor
+Load older messages by themselves while scrolling up	Cargar mensajes antiguos automáticamente al desplazarse hacia arriba
+Otherwise there is a button for that above the oldest message.	Si no, hay un botón para ello encima del mensaje más antiguo.

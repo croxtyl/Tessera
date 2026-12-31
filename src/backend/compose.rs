@@ -7,11 +7,11 @@ use matrix_sdk::{
     ruma::{
         EventId, OwnedEventId, events::{
             poll::{start::PollKind, unstable_end::UnstablePollEndEventContent, unstable_start::{NewUnstablePollStartEventContent, UnstablePollAnswer, UnstablePollAnswers, UnstablePollStartContentBlock, UnstablePollStartEventContent}},
-            room::{ImageInfo, message::{MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation}}, sticker::{StickerEventContent, StickerMediaSource},
+            room::{ImageInfo, message::{MessageType, RoomMessageEventContent, RoomMessageEventContentWithoutRelation, TextMessageEventContent}}, sticker::{StickerEventContent, StickerMediaSource},
         },
     },
 };
-use matrix_sdk_ui::{spaces::SpaceService, timeline::AttachmentConfig};
+use matrix_sdk_ui::spaces::SpaceService;
 use std::{path::{Path, PathBuf}, time::Duration};
 
 #[derive(Clone, Debug)]
@@ -70,25 +70,8 @@ pub(super) async fn send(open: &Open, action: Action, reply_to: Option<OwnedEven
             });
             timeline.send(content.into()).await?;
         }
-        Action::File { path, caption, clean } => {
-            use matrix_sdk_ui::timeline::AttachmentSource;
-            let mime = mime_guess::from_path(&path).first_or_octet_stream();
-            let info = describe(&path, &mime).await;
-            let caption = (!caption.is_empty()).then(|| matrix_sdk::ruma::events::room::message::TextMessageEventContent::markdown(caption));
-            let cleaned = if clean && mime.type_() == mime_guess::mime::IMAGE {
-                let path = path.clone();
-                tokio::task::spawn_blocking(move || super::clean::picture(&std::fs::read(path).ok()?)).await?
-            } else { None };
-            let source = match cleaned { Some(bytes) => AttachmentSource::Data { bytes, filename: path.file_name().unwrap_or_default().to_string_lossy().into_owned() }, None => path.into() };
-            timeline.send_attachment(source, mime, AttachmentConfig { info, caption, in_reply_to: reply_to, ..Default::default() }).await.context("upload failed")?;
-        }
-        Action::Voice { path, length_ms, levels } => {
-            let size = tokio::fs::metadata(&path).await?.len();
-            let info = AttachmentInfo::Voice(BaseAudioInfo { duration: Some(Duration::from_millis(length_ms)), size: size.try_into().ok(), waveform: Some(levels) });
-            timeline.send_attachment(path.clone(), "audio/ogg".parse()?, AttachmentConfig { info: Some(info), in_reply_to: reply_to, ..Default::default() }).await.context("couldn't send the recording")?;
-            // Queued uploads keep their own copy.
-            let _ = tokio::fs::remove_file(path).await;
-        }
+        // These take their time, see `uploads`.
+        Action::File { .. } | Action::Voice { .. } => {}
         Action::Forward { event_id, to } => {
             let client = timeline.room().client();
             let target = client.get_room(&matrix_sdk::ruma::RoomId::parse(to)?).context("that room isn't available")?;
@@ -102,6 +85,30 @@ pub(super) async fn send(open: &Open, action: Action, reply_to: Option<OwnedEven
         }
     }
     Ok(())
+}
+
+/// A file, read and described.
+pub(super) struct Attached { pub name: String, pub mime: mime_guess::Mime, pub bytes: Vec<u8>, pub info: Option<AttachmentInfo>, pub caption: Option<TextMessageEventContent> }
+
+pub(super) async fn attached(action: &Action) -> Result<Attached> {
+    let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    match action {
+        Action::File { path, caption, clean } => {
+            let mime = mime_guess::from_path(path).first_or_octet_stream();
+            let info = describe(path, &mime).await;
+            let mut bytes = tokio::fs::read(path).await?;
+            if *clean && mime.type_() == mime_guess::mime::IMAGE {
+                bytes = tokio::task::spawn_blocking(move || super::clean::picture(&bytes).unwrap_or(bytes)).await?;
+            }
+            Ok(Attached { name: name(path), mime, bytes, info, caption: (!caption.is_empty()).then(|| TextMessageEventContent::markdown(caption)) })
+        }
+        Action::Voice { path, length_ms, levels } => {
+            let bytes = tokio::fs::read(path).await?;
+            let info = AttachmentInfo::Voice(BaseAudioInfo { duration: Some(Duration::from_millis(*length_ms)), size: (bytes.len() as u64).try_into().ok(), waveform: Some(levels.clone()) });
+            Ok(Attached { name: name(path), mime: "audio/ogg".parse()?, bytes, info: Some(info), caption: None })
+        }
+        _ => anyhow::bail!("that isn't a file"),
+    }
 }
 
 /// Copies a message without what tied it to its conversation.

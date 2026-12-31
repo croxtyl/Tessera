@@ -1102,3 +1102,9 @@ were unbanned {} times	ont vu leur bannissement révoqué {} fois
 {} and {} others	{} et {} autres
 {} created and configured the room.	{} a créé et configuré le salon.
 {} created this DM.	{} a créé cette conversation privée.
+Preparing…	Préparation…
+Almost done…	Presque terminé…
+Uploading {}	Envoi de {}
+the file is larger than this server allows	le fichier est plus gros que ce que ce serveur autorise
+Load older messages by themselves while scrolling up	Charger les anciens messages automatiquement en remontant
+Otherwise there is a button for that above the oldest message.	Sinon, un bouton est prévu pour cela au-dessus du message le plus ancien.

@@ -27,6 +27,7 @@ webrtc-sys = "0.4.2"
 eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "accesskit", "system_fonts", "default_fonts", "clipboard", "links"] }
 # Its themes are what gives buttons and fields their shapes.
 egui = { version = "0.38", features = ["experimental"] }
+eyeball = "0.8"
 eyeball-im = "0.9"
 tokio = { version = "1", features = ["process", "rt-multi-thread", "macros", "sync", "time", "fs"] }
 futures-util = "0.3"

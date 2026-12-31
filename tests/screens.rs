@@ -1,7 +1,7 @@
 //! Renders real screens without a window or a server. Set `TESSERA_SHOTS` to a
 //! folder to keep the images.
 #![cfg(not(windows))]
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{Harness, kittest::{NodeT, Queryable}};
 use std::{cell::RefCell, rc::Rc};
 use tessera::{backend::Command, model::*, ui::{Interface, theme}};
 
@@ -1269,4 +1269,218 @@ fn nothing_open_an_invitation_and_the_spaces() {
     h.get_by_label("Accept").click();
     h.run_steps(2);
     assert!(sent.borrow().iter().any(|c| matches!(c, Command::Join(room) if room == "!garden")));
+}
+
+/// Scrolls a little, as a wheel does, and goes on as soon as the next picture is there.
+fn wheel(h: &mut Harness, by: f32) {
+    h.event(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, by), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel });
+    h.run_steps(1);
+}
+
+/// Where each line of a conversation made by [`lines`] stands, as far as it is in sight.
+fn stands(h: &Harness) -> std::collections::BTreeMap<String, f32> {
+    h.query_all_by_label_contains("line ").filter_map(|n| { let y = n.rect().top(); (150.0..640.0).contains(&y).then(|| (n.accesskit_node().label().or(n.accesskit_node().value()).unwrap_or_default(), y)) }).collect()
+}
+
+fn lines(numbers: std::ops::Range<u64>) -> Vec<Row> { numbers.map(|n| Row::Message(Box::new(message(n, if n / 5 % 2 == 0 { "Ada" } else { "Jonas" }, text(&format!("line {n}{}", " and more".repeat((n * 7 % 90) as usize))))))).collect() }
+
+fn short(all: &std::collections::BTreeMap<String, f32>) -> Vec<(&str, f32)> { all.iter().map(|(k, y)| (k.split(" and").next().unwrap(), *y)).collect() }
+
+/// The largest way that something went which was in sight both times.
+fn drift(before: &std::collections::BTreeMap<String, f32>, after: &std::collections::BTreeMap<String, f32>) -> f32 {
+    let ways: Vec<f32> = before.iter().filter_map(|(k, y)| Some((after.get(k)? - y).abs())).collect();
+    assert!(!ways.is_empty(), "none of {:?} is there any more, but {:?}", short(before), short(after));
+    ways.into_iter().fold(0.0, f32::max)
+}
+
+/// What changes above the messages one reads doesn't move them, whatever it is, and not even while the wheel turns.
+#[test]
+fn reading_stays_in_place() {
+    let mut state = sample();
+    state.timeline.rows = lines(1_000..1_060);
+    state.timeline.at_start = false;
+    let state = Rc::new(RefCell::new(state));
+    let (mut h, _) = follow(state.clone(), egui::Theme::Dark);
+    h.run_steps(5);
+    far_up(&mut h, "line 1059");
+    // Older ones come while it is still turning, which used to lead to the oldest of them.
+    for turn in 1..=5u64 {
+        wheel(&mut h, 60.0);
+        let before = stands(&h);
+        let rows = lines(1_000 - turn * 40..1_000 - (turn - 1) * 40);
+        { let mut s = state.borrow_mut(); s.timeline.rows.splice(0..0, rows); s.timeline.loading = turn % 2 == 0; }
+        wheel(&mut h, 60.0);
+        let after = stands(&h);
+        assert!(drift(&before, &after) < 150.0, "turn {turn}: {:?} became {:?}", short(&before), short(&after));
+        h.run_steps(20);
+        let resting = stands(&h);
+        h.run_steps(5);
+        assert!(drift(&resting, &stands(&h)) < 0.5);
+        // Up to what is the oldest now.
+        for _ in 0..30 { wheel(&mut h, 400.0); }
+        h.run_steps(20);
+    }
+    // The oldest loses its sender's name to the one before it, but the text stays.
+    let before = stands(&h);
+    { let mut s = state.borrow_mut(); let more = lines(770..800).into_iter().map(|r| if let Row::Message(mut m) = r { m.sender = "@ada:x".into(); m.sender_name = "Ada".into(); Row::Message(m) } else { r }); s.timeline.rows.splice(0..0, more); }
+    h.run_steps(5);
+    assert!(drift(&before, &stands(&h)) < 0.5, "{:?} became {:?}", short(&before), short(&stands(&h)));
+    for _ in 0..30 { wheel(&mut h, 400.0); }
+    h.run_steps(20);
+    for _ in 0..4 { wheel(&mut h, -400.0); }
+    h.run_steps(20);
+    // Many notes that become one, the beginning of the room, and an edit that makes something above longer.
+    let before = stands(&h);
+    { let mut s = state.borrow_mut(); let mut notes: Vec<Row> = vec![Row::Start, Row::Day(T)]; notes.extend((0..9).map(|n| { let mut m = message(n, "Ada", Body::Status(format!("note {n}"))); m.note = Some(Box::new(Note { change: Change::Setup, user: "@ada:x".into(), name: "Ada".into(), avatar: None })); Row::Message(Box::new(m)) })); s.timeline.rows.splice(0..0, notes); s.timeline.at_start = true; s.timeline.loading = false; }
+    h.run_steps(1);
+    assert!(drift(&before, &stands(&h)) < 0.5, "{:?} became {:?}", short(&before), short(&stands(&h)));
+    h.run_steps(5);
+    if let Row::Message(m) = &mut state.borrow_mut().timeline.rows[11] { m.body = text(&"longer than before\n".repeat(12)); }
+    h.run_steps(5);
+    assert!(drift(&before, &stands(&h)) < 0.5, "{:?} became {:?}", short(&before), short(&stands(&h)));
+}
+
+/// At the newest message nothing moves either when older ones come, not for a single picture.
+#[test]
+fn the_newest_message_stays_in_place() {
+    let mut state = sample();
+    state.timeline.rows = lines(1_000..1_040);
+    state.timeline.at_start = false;
+    let state = Rc::new(RefCell::new(state));
+    let (mut h, _) = follow(state.clone(), egui::Theme::Dark);
+    h.run_steps(10);
+    let before = stands(&h);
+    assert!(before.keys().any(|k| k.starts_with("line 1039")));
+    // Also when the oldest that was there loses its sender's name to the one before it.
+    for (from, to) in [(962, 1_000), (922, 962), (880, 922)] {
+        state.borrow_mut().timeline.rows.splice(0..0, lines(from..to));
+        for _ in 0..4 { h.run_steps(1); assert!(drift(&before, &stands(&h)) < 0.5, "{:?} became {:?}", short(&before), short(&stands(&h))); }
+    }
+    // A new one is there at once and not a picture later.
+    state.borrow_mut().timeline.rows.extend(lines(1_040..1_041));
+    h.run_steps(1);
+    assert!(stands(&h).keys().any(|k| k.starts_with("line 1040")));
+}
+
+/// After a gap in the sync only the newest messages are left. What was being read is loaded again.
+#[test]
+fn reading_goes_on_after_a_gap_in_the_sync() {
+    let mut state = sample();
+    state.timeline.rows = lines(1_000..1_100);
+    state.timeline.at_start = false;
+    let state = Rc::new(RefCell::new(state));
+    let (mut h, sent) = follow(state.clone(), egui::Theme::Dark);
+    h.run_steps(5);
+    far_up(&mut h, "line 1099");
+    for _ in 0..3 { wheel(&mut h, -300.0); }
+    h.run_steps(20);
+    let before = stands(&h);
+    let mut from = 1_095;
+    let asked = |sent: &Sent| sent.borrow().iter().filter(|c| matches!(c, Command::LoadOlder { thread: false })).count();
+    let base = asked(&sent);
+    // They come back under other keys.
+    let rekeyed = |range| lines(range).into_iter().map(|r| if let Row::Message(mut m) = r { m.key = format!("new {}", m.key); Row::Message(m) } else { r }).collect::<Vec<_>>();
+    state.borrow_mut().timeline.rows = rekeyed(from..1_105);
+    for n in 1..=3 {
+        h.run_steps(4);
+        assert_eq!(asked(&sent), base + n, "asked once for each part");
+        from -= 40;
+        state.borrow_mut().timeline.rows = rekeyed(from.max(1_000)..1_105);
+        if from <= 1_000 { break; }
+    }
+    h.run_steps(4);
+    assert!(drift(&before, &stands(&h)) < 1.0, "{:?} became {:?}", short(&before), short(&stands(&h)));
+    let count = asked(&sent);
+    h.run_steps(20);
+    assert_eq!(asked(&sent), count);
+    assert!(drift(&before, &stands(&h)) < 1.0);
+}
+
+/// Older messages come when they are asked for, or by themselves for those who want that.
+#[test]
+fn older_messages_wait_for_a_click() {
+    for by_itself in [false, true] {
+        let mut state = sample();
+        state.timeline.rows = lines(1_000..1_060);
+        state.timeline.at_start = false;
+        state.settings.view.older_by_itself = by_itself;
+        let (mut h, sent) = open(state, egui::Theme::Dark);
+        h.run_steps(5);
+        far_up(&mut h, "line 1059");
+        let asked = |sent: &Sent| sent.borrow().iter().filter(|c| matches!(c, Command::LoadOlder { thread: false })).count();
+        assert_eq!(asked(&sent), usize::from(by_itself));
+        h.get_by_label("Load older messages").click();
+        h.run_steps(3);
+        assert_eq!(asked(&sent), 1 + usize::from(by_itself));
+    }
+    // What doesn't fill the window is too little in any case.
+    let mut state = sample();
+    state.timeline.rows = lines(1_000..1_002);
+    state.timeline.at_start = false;
+    let (mut h, sent) = open(state, egui::Theme::Dark);
+    h.run_steps(5);
+    assert_eq!(sent.borrow().iter().filter(|c| matches!(c, Command::LoadOlder { thread: false })).count(), 1);
+}
+
+/// The sync begins anew now and then. That takes a second and is nobody's business.
+#[test]
+fn short_interruptions_move_nothing() {
+    let state = Rc::new(RefCell::new(sample()));
+    state.borrow_mut().timeline.typing.clear();
+    let (mut h, _) = follow(state.clone(), egui::Theme::Dark);
+    h.run_steps(5);
+    let place = |h: &Harness| h.get_by_label_contains("Saturday work for planting").rect();
+    let (before, box_before) = (place(&h), h.get_all_by_role(egui::accesskit::Role::MultilineTextInput).next().unwrap().rect());
+    for connection in [Connection::Offline, Connection::Connecting, Connection::Offline] {
+        state.borrow_mut().connection = connection;
+        h.run_steps(8);
+        assert_eq!(place(&h), before);
+    }
+    state.borrow_mut().connection = Connection::Online;
+    h.run_steps(5);
+    // Nor does someone who begins to type.
+    state.borrow_mut().timeline.typing = vec!["Jonas".into()];
+    h.run_steps(5);
+    h.get_by_label("Jonas is typing…");
+    assert_eq!((place(&h), h.get_all_by_role(egui::accesskit::Role::MultilineTextInput).next().unwrap().rect()), (before, box_before));
+    // What lasts is told.
+    state.borrow_mut().connection = Connection::Offline;
+    h.run_steps(5);
+    assert!(h.query_by_label_contains("You're offline").is_none());
+    h.run_steps(50);
+    h.get_by_label_contains("You're offline");
+    state.borrow_mut().connection = Connection::Online;
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("You're offline").is_none());
+}
+
+#[test]
+fn files_show_how_far_they_are() {
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let mut state = sample();
+        let one = Upload { id: 1, room: "!garden".into(), name: "beds from above.mp4".into(), size: 48_000_000, sent: 21_000_000, total: 50_000_000, ..Upload::default() };
+        state.uploads = vec![
+            one.clone(), Upload { id: 2, name: "plan.pdf".into(), size: 900_000, sent: 0, total: 0, ..one.clone() },
+            Upload { id: 3, name: "harvest.zip".into(), error: Some("upload failed: the file is larger than this server allows".into()), ..one.clone() },
+            Upload { id: 4, room: "!jonas".into(), name: "elsewhere.txt".into(), ..one.clone() }, Upload { id: 5, thread: Some("$event1".into()), name: "in a thread.txt".into(), ..one },
+        ];
+        let state = Rc::new(RefCell::new(state));
+        let (mut h, sent) = follow(state.clone(), theme);
+        h.run_steps(5);
+        shot(&mut h, if theme == egui::Theme::Dark { "uploads.png" } else { "uploads-light.png" });
+        h.get_by_label("Uploading beds from above.mp4: 42%");
+        h.get_by_label_contains("42%, 20.2 MB of 48.0 MB");
+        h.get_by_label_contains("Preparing…");
+        h.get_by_label_contains("larger than this server allows");
+        assert!(h.query_by_label_contains("elsewhere.txt").is_none() && h.query_by_label_contains("in a thread.txt").is_none());
+        h.get_all_by_label("Cancel").next().unwrap().click();
+        h.run_steps(2);
+        h.get_by_label("Try again").click();
+        h.run_steps(2);
+        h.get_by_label("Discard").click();
+        h.run_steps(2);
+        let sent = sent.borrow();
+        let has = |f: &dyn Fn(&Command) -> bool| sent.iter().any(f);
+        assert!(has(&|c| matches!(c, Command::StopUpload(1))) && has(&|c| matches!(c, Command::RetryUpload(3))) && has(&|c| matches!(c, Command::StopUpload(3))), "{sent:?}");
+    }
 }

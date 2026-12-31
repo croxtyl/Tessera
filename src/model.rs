@@ -121,6 +121,14 @@ pub struct Reaction { pub key: String, pub count: usize, pub mine: bool, pub who
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reply { pub event_id: String, pub sender: String, pub text: String }
 
+/// A file on its way to the server. The conversation shows it until its message is there.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Upload {
+    pub id: u64, pub room: String, /** How the thread began that it belongs to. */ pub thread: Option<String>, pub name: String, pub voice: bool, pub size: u64,
+    /** In bytes. Encryption and a second attempt make it more than the size. */ pub sent: u64, /** Zero while the file is made ready. */ pub total: u64,
+    /** Once the server has all of it. */ pub event_id: Option<String>, pub error: Option<String>,
+}
+
 /// A thread with something new in it, in any room.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FreshThread {
@@ -342,6 +350,8 @@ pub struct State {
     pub space_children: BTreeMap<String, Vec<String>>,
     pub timeline: Timeline,
     pub thread: Option<(String, Timeline)>,
+    /// In any room, oldest first.
+    pub uploads: Vec<Upload>,
     pub members: Vec<MemberRow>,
     pub error: Option<String>,
     pub busy: bool,

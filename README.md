@@ -250,7 +250,8 @@ These are the terms Element Web and Element Call are offered under as well, so
 their code may be used here. Tessera takes the arrangement and measures of its
 interface from Element Web's and Element Call's style sheets, its icons from
 Element's design system Compound (AGPL-3.0-or-later, see `assets/icons-LICENSE.txt`),
-and some translations from Element's; its program code and logo are its own. The
+and some texts and translations from Element's; its program code and logo are its own.
+[NOTICE](NOTICE) says whose work that is, and what to mind about later versions of the AGPL. The
 libraries in it, the Inter font (SIL Open Font License) and the
 model that finds people in a picture (MediaPipe's selfie segmenter by Google,
 Apache License 2.0), both in `assets`, have licenses of their own, which each

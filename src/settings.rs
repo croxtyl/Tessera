@@ -22,10 +22,12 @@ pub struct View {
     pub large_pictures: bool, pub play_gifs: bool, pub play_videos: bool,
     pub long_code: bool, pub code_lines: bool, pub big_emoji: bool, pub effects: bool, pub maths: bool, pub reaction_pictures: bool,
     pub newest_after_sending: bool,
+    /// Loads older messages as soon as one scrolls up to the oldest. Otherwise there is a button for that.
+    pub older_by_itself: bool,
 }
 
 impl Default for View {
-    fn default() -> Self { Self { layout: Layout::Modern, deleted: true, pictures: true, names: true, hidden: false, readers: true, typing: true, times: false, zone: String::new(), large_pictures: false, play_gifs: false, play_videos: false, long_code: false, code_lines: true, big_emoji: true, effects: true, maths: false, reaction_pictures: true, newest_after_sending: true } }
+    fn default() -> Self { Self { layout: Layout::Modern, deleted: true, pictures: true, names: true, hidden: false, readers: true, typing: true, times: false, zone: String::new(), large_pictures: false, play_gifs: false, play_videos: false, long_code: false, code_lines: true, big_emoji: true, effects: true, maths: false, reaction_pictures: true, newest_after_sending: true, older_by_itself: false } }
 }
 
 /// Helpers while writing.

@@ -1,0 +1,28 @@
+Tessera
+Copyright (C) 2026 the Tessera authors
+
+Tessera is free software under the GNU Affero General Public License, see LICENSE. It comes without any warranty.
+
+It contains the following work of others from the Element project, all of it changed in 2026 for Tessera:
+
+- From Element Web (https://github.com/element-hq/element-web): the arrangement, measures and colours of the interface,
+  rewritten in Rust from the style sheets (`src/ui`), and some of the texts and their translations (`src/ui`, `lang`).
+      Copyright (c) 2014-2017 OpenMarket Ltd
+      Copyright (c) 2017 Vector Creations Ltd
+      Copyright (c) 2017-2025 New Vector Ltd
+- From Element Call (https://github.com/element-hq/element-call): the arrangement of calls (`src/ui/call.rs`).
+      Copyright 2021-2026 New Vector Ltd
+- From Compound (https://github.com/element-hq/compound-design-tokens): the icons, turned into a font
+  (`assets/icons.ttf`, made by `assets/icons.py`), and the colours (`src/ui/theme.rs`), with orange instead of green.
+      Copyright (c) 2025 Element Creations Ltd.
+      Copyright (c) 2023 - 2025 New Vector Ltd.
+
+Element offers these for free under the GNU Affero General Public License, which is how they are used here, or under a
+commercial license, which Tessera does not have. Their READMEs allow version 3 of the AGPL or any later one, while the
+headers of many of their files only name version 3. Whoever wants to pass Tessera on under a later version has to
+settle that with Element first, or replace these parts.
+
+Element is a trademark of Element Software Inc. Tessera is not affiliated with or endorsed by Element or The Matrix.org
+Foundation, and contains neither Element's logo nor its sounds.
+
+Libraries, fonts and models of others have licenses of their own. Each download lists them in THIRD-PARTY-LICENSES.txt.

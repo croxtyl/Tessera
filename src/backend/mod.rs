@@ -16,6 +16,7 @@ mod widgets;
 mod security;
 mod people;
 mod threads;
+mod uploads;
 mod calls;
 pub mod session;
 
@@ -37,7 +38,7 @@ use matrix_sdk::{
     },
 };
 use matrix_sdk_ui::{sync_service::{self, SyncService}, timeline::{TimelineItem, LatestEventValue, RoomExt, Timeline as SdkTimeline, TimelineDetails, TimelineEventFocusThreadMode, TimelineEventItemId, TimelineFocus}};
-use std::{collections::BTreeMap, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
+use std::{collections::{BTreeMap, HashSet}, path::PathBuf, sync::{Arc, Mutex, MutexGuard}, time::{Duration, Instant}};
 use tokio::{sync::mpsc, task::JoinHandle};
 
 #[derive(Clone, Debug)]
@@ -58,6 +59,9 @@ pub enum Command {
     Send { text: String, reply_to: Option<String>, thread: bool },
     Edit { event_id: String, text: String, thread: bool },
     Compose { action: compose::Action, reply_to: Option<String>, thread: bool },
+    /// Stops sending a file, or forgets one that couldn't be sent.
+    StopUpload(u64),
+    RetryUpload(u64),
     React { event_id: String, key: String, thread: bool },
     Delete { event_id: String, thread: bool },
     Vote { event_id: String, answers: Vec<String>, thread: bool },
@@ -292,7 +296,7 @@ impl Drop for Task { fn drop(&mut self) { self.0.abort(); } }
 
 struct Open { timeline: Arc<SdkTimeline>, _tasks: Vec<Task> }
 
-struct Session { client: Client, sync: Arc<SyncService>, room: Option<Open>, thread: Option<Open>, player: Arc<Mutex<Playing>>, recorder: Option<media::Recorder>, widget: Option<Task>, /** Signing in another device. */ link: Option<Task>, preview: crate::call::preview::Preview, active: security::Active, _tasks: Vec<Task> }
+struct Session { client: Client, sync: Arc<SyncService>, room: Option<Open>, thread: Option<Open>, player: Arc<Mutex<Playing>>, recorder: Option<media::Recorder>, widget: Option<Task>, /** Signing in another device. */ link: Option<Task>, preview: crate::call::preview::Preview, active: security::Active, uploads: uploads::Uploads, _tasks: Vec<Task> }
 
 /// The number grows with everything that is played, so that a slow download can't replace something newer.
 #[derive(Default)]
@@ -593,7 +597,8 @@ impl Session {
             homeserver: client.homeserver().to_string(),
             ..Profile::default()
         };
-        shared.update(|s| s.me = me);
+        // Those of an earlier session ended with it.
+        shared.update(|s| { s.me = me; s.uploads.clear(); });
         let sync = Arc::new(SyncService::builder(client.clone()).with_offline_mode().build().await?);
         let mut tasks = Vec::new();
 
@@ -601,7 +606,7 @@ impl Session {
         let status = shared.clone();
         let running = sync.clone();
         tasks.push(Task(tokio::spawn(async move {
-            let (mut failed, mut in_a_row) = (None::<Instant>, 0u32);
+            let (mut failed, mut in_a_row, mut gone) = (None::<Instant>, 0u32, 0u64);
             while let Some(state) = states.next().await {
                 let connection = match state {
                     sync_service::State::Running => Connection::Online,
@@ -610,8 +615,10 @@ impl Session {
                 };
                 status.change(|s| {
                     let back = connection == Connection::Online && s.connection != connection;
-                    // What failed without a connection may work now.
-                    if back { s.pictures.retain(|_, p| !matches!(p, Picture::Failed(_))); }
+                    // What failed without a connection may work now. That it was gone is only noticed after a while. Others would
+                    // fail again, and only flicker in the meantime.
+                    if back { s.pictures.retain(|_, p| !matches!(p, Picture::Failed(at) if *at + 60_000 >= gone)); }
+                    if connection != Connection::Online && s.connection == Connection::Online { gone = millis(); }
                     std::mem::replace(&mut s.connection, connection) != connection
                 });
                 if matches!(state, sync_service::State::Running | sync_service::State::Idle) { continue; }
@@ -694,7 +701,7 @@ impl Session {
             use tokio::sync::broadcast::error::{RecvError, TryRecvError};
             let mut updates = owner.room_info_notable_update_receiver();
             let (mut slow, mut language, mut fresh) = (Slow::new(), String::new(), Instant::now());
-            let mut watched = std::collections::HashSet::new();
+            let mut watched = HashSet::new();
             let turns = Arc::new(tokio::sync::Semaphore::new(4));
             loop {
                 // Without this, only rooms that were opened get a preview and a time.
@@ -752,7 +759,7 @@ impl Session {
         } });
 
         sync.start().await;
-        Ok(Self { client, sync, room: None, thread: None, player: Arc::default(), recorder: None, widget: None, link: None, preview: Default::default(), active, _tasks: tasks })
+        Ok(Self { client, sync, room: None, thread: None, player: Arc::default(), recorder: None, widget: None, link: None, preview: Default::default(), active, uploads: Default::default(), _tasks: tasks })
     }
 
     /// Makes sure that no other call is running.
@@ -855,7 +862,13 @@ impl Session {
                 self.thread = Some(follow(shared, &room, Place::Thread(EventId::parse(&root)?)).await?);
             }
             Command::CloseThread => { self.thread = None; shared.update(|s| s.thread = None); }
-            Command::LoadOlder { thread } => older(shared.clone(), self.open(thread)?.clone(), thread),
+            Command::LoadOlder { thread } => {
+                let timeline = self.open(thread)?.clone();
+                let mut free = false;
+                // Not twice at the same time.
+                shared.change(|s| { if let Some(view) = if thread { s.thread.as_mut().map(|t| &mut t.1) } else { Some(&mut s.timeline) } { free = !std::mem::replace(&mut view.loading, true); } free });
+                if free { older(shared.clone(), timeline, thread); }
+            }
             Command::Send { text, reply_to, thread } => {
                 let timeline = self.open(thread)?;
                 let settings = shared.state.lock().unwrap().settings.clone();
@@ -869,6 +882,9 @@ impl Session {
                 let settings = shared.state.lock().unwrap().settings.clone();
                 self.open(thread)?.edit(&id, EditedContent::RoomMessage(written(&text, &settings, false))).await?;
             }
+            Command::Compose { action: action @ (compose::Action::File { .. } | compose::Action::Voice { .. }), reply_to, thread } => self.upload(shared, action, reply_to.map(EventId::parse).transpose()?, thread).await?,
+            Command::StopUpload(id) => self.uploads.stop(shared, id),
+            Command::RetryUpload(id) => self.uploads.again(shared, id),
             Command::Compose { action, reply_to, thread } => {
                 let open = Open { timeline: self.open(thread)?.clone(), _tasks: Vec::new() };
                 let reply = reply_to.map(EventId::parse).transpose()?;
@@ -1279,6 +1295,34 @@ fn patch(rows: &mut Vec<Row>, change: VectorDiff<Row>) {
 
 enum Place { Room, At(OwnedEventId), Thread(OwnedEventId), Pinned }
 
+/// After a gap in the sync, which there is whenever the server ends it, the SDK lets go of a conversation but for the newest
+/// messages. What was shown before stays until as much is loaded again, or it would vanish and come back each time.
+struct Mend { /** The oldest message that was there. */ first: String, known: HashSet<String>, since: Instant, /** Shows what there is by then. */ until: Instant }
+
+impl Mend {
+    /// No longer than this, and not much longer than it takes to have some of it.
+    const MOST: Duration = Duration::from_secs(8);
+    const SOME: Duration = Duration::from_secs(2);
+
+    fn ids<'a>(items: impl IntoIterator<Item = &'a Arc<TimelineItem>>) -> impl Iterator<Item = String> { items.into_iter().filter_map(|i| i.as_event()?.event_id().map(ToString::to_string)) }
+
+    /// `known` are the messages before the change, oldest first.
+    fn needed(known: Vec<String>, now: impl Iterator<Item = String>) -> Option<Self> {
+        let first = known.first()?.clone();
+        let known: HashSet<String> = known.into_iter().collect();
+        if now.filter(|id| known.contains(id)).count() * 2 >= known.len() { return None; }
+        let since = Instant::now();
+        Some(Self { first, known, since, until: since + Self::MOST })
+    }
+
+    fn done(&mut self, now: impl Iterator<Item = String>) -> bool {
+        let mut some = false;
+        for id in now { if id == self.first { return true; } some |= self.known.contains(&id); }
+        if some { self.until = self.until.min(self.since + Self::SOME); }
+        false
+    }
+}
+
 /// Opens part of a room's history and mirrors it into the shared state.
 async fn follow(shared: &Shared, room: &Room, place: Place) -> Result<Open> {
     fn view<'a>(s: &'a mut State, place: &Place) -> Option<&'a mut Vec<Row>> {
@@ -1295,6 +1339,7 @@ async fn follow(shared: &Shared, room: &Room, place: Place) -> Result<Open> {
     let me = room.own_user_id().to_owned();
     let (mut items, mut stream) = timeline.subscribe().await;
     let status = shared.clone();
+    let loader = timeline.clone();
     match &place {
         Place::Room | Place::Thread(_) => older(shared.clone(), timeline.clone(), matches!(place, Place::Thread(_))),
         Place::At(_) => shared.update(|s| s.timeline.loading = false),
@@ -1302,16 +1347,44 @@ async fn follow(shared: &Shared, room: &Room, place: Place) -> Result<Open> {
     }
     let task = Task(tokio::spawn(async move {
         let mut news: Option<Vec<VectorDiff<Arc<TimelineItem>>>> = None;
+        let mut mend: Option<Mend> = None;
+        // Whether the beginning is reached.
+        let mut more: Option<std::pin::Pin<Box<dyn Future<Output = Option<bool>> + Send>>> = None;
         loop {
+            let cut = matches!(place, Place::Room | Place::Thread(_)) && mend.is_none() && news.as_ref().is_some_and(|n| n.iter().any(|d| matches!(d, VectorDiff::Clear | VectorDiff::Reset { .. } | VectorDiff::Truncate { .. })) || n.iter().filter(|d| matches!(d, VectorDiff::Remove { .. } | VectorDiff::PopFront | VectorDiff::PopBack)).count() > 5);
+            let known: Vec<String> = if cut { Mend::ids(&items).collect() } else { Vec::new() };
             // Only what changed is turned into rows again; a new message mustn't cost more in a long conversation.
             let changes = news.take().map(|diffs| diffs.into_iter().map(|d| { let fresh = d.clone().map(|i| convert::row(&i, &me)); d.apply(&mut items); fresh }).collect::<Vec<_>>());
             let mut whole = changes.is_none();
-            if let Some(changes) = changes { status.update(|s| if let Some(to) = view(s, &place) { for change in changes { patch(to, change); } whole = to.len() != items.len(); }); }
+            if cut { mend = Mend::needed(known, Mend::ids(&items)); }
+            if let Some(m) = &mut mend {
+                if !m.done(Mend::ids(&items)) && Instant::now() < m.until {
+                    let (reader, until) = (loader.clone(), m.until);
+                    let load = more.get_or_insert_with(|| Box::pin(async move { reader.paginate_backwards(40).await.inspect_err(|e| tracing::warn!("could not load history: {e}")).ok() }));
+                    tokio::select! {
+                        batch = stream.next() => { news = batch; if news.is_none() { break; } }
+                        start = load => {
+                            // What it loaded may still be on its way. After a failure there is no use in going on.
+                            more = if start == Some(false) { None } else { Some(Box::pin(std::future::pending())) };
+                            if let Some(start) = start { status.update(|s| if let Some(at_start) = match &place { Place::Thread(_) => s.thread.as_mut().map(|t| &mut t.1.at_start), _ => Some(&mut s.timeline.at_start) } { *at_start = start; }); }
+                            if start == Some(true) { m.until = m.until.min(Instant::now() + Duration::from_millis(300)); }
+                            news = Some(Vec::new());
+                        }
+                        () = tokio::time::sleep_until(until.into()) => news = Some(Vec::new()),
+                    }
+                    continue;
+                }
+                (mend, more, whole) = (None, None, true);
+            }
+            let many = whole || changes.as_ref().is_some_and(|c| c.len() > 5);
+            if !whole && let Some(changes) = changes { status.update(|s| if let Some(to) = view(s, &place) { for change in changes { patch(to, change); } whole = to.len() != items.len(); uploads::arrived(s); }); }
             if whole {
                 let rows: Vec<Row> = items.iter().map(|i| convert::row(i, &me)).collect();
                 // What was shown before stays until these are loaded.
-                if !(rows.is_empty() && matches!(place, Place::Pinned)) { status.update(|s| if let Some(to) = view(s, &place) { *to = rows; }); }
+                if !(rows.is_empty() && matches!(place, Place::Pinned)) { status.update(|s| if let Some(to) = view(s, &place) { *to = rows; uploads::arrived(s); }); }
             }
+            // Older messages come in many parts, one right after the other. These are gathered, or each would be drawn on its own.
+            if many { tokio::time::sleep(Duration::from_millis(100)).await; }
             news = stream.next().await;
             if news.is_none() { break; }
         }
@@ -1573,6 +1646,19 @@ async fn space_children(space: &Room) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_conversation_that_was_cut_waits_for_its_messages() {
+        let ids = |range: std::ops::Range<u32>| range.map(|n| n.to_string());
+        assert!(super::Mend::needed(ids(0..40).collect(), ids(1..41)).is_none(), "one that is gone is no gap");
+        assert!(super::Mend::needed(Vec::new(), ids(0..3)).is_none());
+        let mut mend = super::Mend::needed(ids(0..40).collect(), ids(40..41)).unwrap();
+        let most = mend.until;
+        assert!(!mend.done(ids(40..41)) && mend.until == most);
+        // Some of it is there, so the rest gets less time.
+        assert!(!mend.done(ids(10..41)) && mend.until < most);
+        assert!(mend.done(ids(0..41)));
+    }
+
     #[test]
     fn mentions_come_from_addresses_in_the_text() {
         let found = super::mentions("hi @ada:example.org, (@jonas:x) mail a@b.c and @nobody");

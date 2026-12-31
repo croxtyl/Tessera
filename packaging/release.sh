@@ -8,7 +8,7 @@ version=${1#v} system=$2 programs=$3 licenses=$4
 name=tessera-$version-$system-amd64
 rm -rf "dist/$name"
 mkdir -p "dist/$name"
-cp README.md LICENSE "dist/$name/"
+cp README.md LICENSE NOTICE "dist/$name/"
 { cat "$licenses"; printf '\n%s\nThe WebRTC library and what is in it:\n\n' "================================================================================"; cat "$programs/WEBRTC-LICENSES.md"; printf '\n%s\nThe Inter font:\n\n' "================================================================================"; cat assets/Inter-LICENSE.txt; printf '\n%s\nThe icons:\n\n' "================================================================================"; cat assets/icons-LICENSE.txt; printf '\n%s\nMediaPipe\047s selfie segmenter by Google, which finds people in a picture, and the changed copy of webrtc-sys by LiveKit:\n\n' "================================================================================"; cat vendor/webrtc-sys/LICENSE; printf '\n%s\n' "================================================================================"; cat packaging/pdf-LICENSES.txt; } > "dist/$name/THIRD-PARTY-LICENSES.txt"
 case $system in
 linux)

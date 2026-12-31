@@ -1102,3 +1102,9 @@ were unbanned {} times	tracą bana {} razy
 {} and {} others	{} i {} innych
 {} created and configured the room.	{} tworzy i konfiguruje pokój.
 {} created this DM.	{} zaczyna tę rozmowę.
+Preparing…	Przygotowywanie…
+Almost done…	Prawie gotowe…
+Uploading {}	Wysyłanie: {}
+the file is larger than this server allows	plik jest większy, niż pozwala ten serwer
+Load older messages by themselves while scrolling up	Wczytuj starsze wiadomości automatycznie podczas przewijania w górę
+Otherwise there is a button for that above the oldest message.	W przeciwnym razie służy do tego przycisk nad najstarszą wiadomością.

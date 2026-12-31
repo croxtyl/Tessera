@@ -17,12 +17,39 @@ struct Held { row: egui::Id, bar: Rect, /** A menu of it is open. */ open: bool,
 #[derive(Clone, Copy, PartialEq)]
 enum Quick { React, Reply, Thread, Edit, Save, Forward, Text, Link, Pin, Delete, More }
 
-/// How tall rows were when they were last drawn. What is out of sight only has to keep its place.
+/// A row as it was last drawn.
+#[derive(Clone, Copy)]
+struct Kept { height: f32, turn: u32, /** Without its sender above it, as it goes on from the message before. */ follows: bool, /** How far it was from the start of the conversation when it was in sight, and in which pass. */ top: f32, seen: u64 }
+
+/// How tall rows were when they were last drawn, as what is out of sight only has to keep its place. And what is being
+/// read, which stays where it is, whatever comes, goes or changes its size above it.
 #[derive(Default)]
-struct Heights { looks: (u32, bool, u32, Style, bool), turn: u32, of: std::collections::HashMap<String, (f32, u32)> }
+struct Heights {
+    looks: (u32, bool, u32, Style, bool), turn: u32, of: std::collections::HashMap<String, Kept>, pass: u64,
+    /// Whether the newest message was in view, which then stays there.
+    follows: bool, /** All of it fits into the window, when there are so many rows. */ short: Option<usize>,
+    /// The rows of this pass: which one, whether it stands for several notes, and from where to where it goes.
+    spots: Vec<(usize, bool, f32, f32)>,
+    /// The first messages in sight, and how far below the edge they were.
+    reading: Vec<(String, f32)>, lost: Option<Lost>, /** For so many passes the view doesn't follow the newest message. */ loose: u8,
+    /// Where the next pass has to scroll to.
+    goal: Option<f32>,
+}
+
+/// Messages that were being read when the SDK let go of them, as it does with all but the newest after a gap in the sync.
+/// They are loaded again to go on from there.
+struct Lost { rows: Vec<(String, f32)>, since: f64, asked: Option<usize> }
+
+/// What a row is remembered by. The key alone starts anew each time a room is opened.
+fn mark_of(m: &Message, several: bool) -> std::borrow::Cow<'_, str> {
+    let id = m.event_id.as_deref().unwrap_or(&m.key);
+    if several { format!("notes:{id}").into() } else { id.into() }
+}
 
 /// Rows this far outside the window are drawn as well, so that scrolling doesn't show gaps.
 const MARGIN: f32 = 500.0;
+/// Messages that are gone are looked for so many seconds.
+const SEARCH: f64 = 15.0;
 /// So many rows out of sight are measured again per picture after the window changed its width.
 const AGAIN: usize = 60;
 /// Messages begin this far from the edge. In front of them are the faces and the time.
@@ -36,8 +63,16 @@ pub(super) fn timeline(ui: &mut Ui, view: &Timeline, desk: &mut Desk) -> bool {
     let settings = &desk.pics.state.settings;
     let target = view.focus.clone();
     let jumped = egui::Id::unique(("jumped", &view.room, &view.focus));
-    let heights = ui.data_mut(|d| d.get_temp_mut_or_default::<std::sync::Arc<std::sync::Mutex<Heights>>>(egui::Id::unique(("heights", &view.room, desk.thread))).clone());
+    let heights = ui.data_mut(|d| d.get_temp_mut_or_default::<std::sync::Arc<std::sync::Mutex<Heights>>>(egui::Id::unique(("heights", &view.room, desk.thread, &view.focus))).clone());
     let mut heights = heights.lock().unwrap();
+    let (pass, now) = (ui.ctx().cumulative_pass_nr(), ui.input(|i| i.time));
+    // Something else was shown in between.
+    if std::mem::replace(&mut heights.pass, pass) + 1 != pass { (heights.lost, heights.goal, heights.follows) = (None, None, true); heights.reading.clear(); }
+    heights.spots.clear();
+    heights.loose = heights.loose.saturating_sub(1);
+    let scrolls = ui.input(|i| i.smooth_scroll_delta().y != 0.0) && ui.rect_contains_pointer(ui.max_rect());
+    // How far down the row went that was at the upper edge, where those are now that were lost, and whether the view goes somewhere anyway.
+    let (mut moved, mut found, mut led) = (None::<f32>, None::<(f32, f32)>, false);
     let newest = view.rows.iter().rposition(|r| matches!(r, Row::Message(_)));
     let down = egui::Id::unique(("down", desk.thread));
     // What the user just sent comes into sight, wherever they were reading. Its height is only right once it was drawn.
@@ -51,44 +86,58 @@ pub(super) fn timeline(ui: &mut Ui, view: &Timeline, desk: &mut Desk) -> bool {
         sent = if known != last.key && last.mine && ours && settings.view.newest_after_sending { 3 } else { left };
         ui.data_mut(|d| d.insert_temp(id, (last.key.clone(), sent.saturating_sub(1))));
     }
-    let area = ScrollArea::vertical().id_salt((&view.room, desk.thread, &view.focus)).auto_shrink(false).stick_to_bottom(view.focus.is_none()).show(ui, |ui| {
-        Frame::new().inner_margin(Margin { left: 0, right: 8, top: 10, bottom: 14 }).show(ui, |ui| {
+    let root = desk.pics.state.thread.as_ref().filter(|_| desk.thread).map(|t| t.0.as_str());
+    let uploads: Vec<&Upload> = desk.pics.state.uploads.iter().filter(|u| u.room == view.room && u.thread.as_deref() == root && view.focus.is_none()).collect();
+    if let Some(newest) = uploads.last() {
+        let id = egui::Id::unique(("newest upload", &view.room, desk.thread));
+        let (known, left) = ui.data(|d| d.get_temp::<(u64, u8)>(id)).unwrap_or_default();
+        let left = if known != newest.id && settings.view.newest_after_sending { 3 } else { left };
+        sent = sent.max(left);
+        ui.data_mut(|d| d.insert_temp(id, (newest.id, left.saturating_sub(1))));
+    }
+    // Below the main conversation there is a line for who is typing.
+    let below = if desk.thread || !settings.view.typing { 14 } else { 2 };
+    let mut area = ScrollArea::vertical().id_salt((&view.room, desk.thread, &view.focus)).auto_shrink(false).stick_to_bottom(view.focus.is_none() && heights.loose == 0);
+    if let Some(goal) = heights.goal.take() { area = area.vertical_scroll_offset(goal); }
+    let area = area.show(ui, |ui| {
+        let origin = ui.cursor().top();
+        Frame::new().inner_margin(Margin { left: 0, right: 8, top: 10, bottom: below }).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if view.loading { ui.vertical_centered(spinner); }
             else if !view.at_start {
                 let button = ui.vertical_centered(|ui| ui.button(t("Load older messages"))).inner;
-                // Whoever gets here wants more. Asked by itself once for each part, so nothing goes on forever.
+                // Whoever gets here may want more without asking, and what doesn't fill the window is too little for anybody.
+                // Asked by itself once for each part, so nothing goes on forever.
                 let asked = egui::Id::unique(("asked", &view.room, desk.thread, &view.focus));
-                let far = ui.is_rect_visible(button.rect) && ui.input(|i| i.smooth_scroll_delta().y > 0.0) && ui.data(|d| d.get_temp::<usize>(asked)) != Some(view.rows.len());
+                let up = settings.view.older_by_itself && ui.is_rect_visible(button.rect) && ui.input(|i| i.smooth_scroll_delta().y > 0.0);
+                let far = (up || heights.short == Some(view.rows.len())) && ui.data(|d| d.get_temp::<usize>(asked)) != Some(view.rows.len());
                 if far { ui.data_mut(|d| d.insert_temp(asked, view.rows.len())); }
                 if button.clicked() || far { desk.out.push(Command::LoadOlder { thread: desk.thread }); }
             }
             let looks = (ui.available_width() as u32, settings.compact, (ui.ctx().pixels_per_point() * 100.0) as u32, settings.view.layout, settings.view.large_pictures);
             if heights.looks != looks { heights.looks = looks; heights.turn = heights.turn.wrapping_add(1); }
-            if heights.of.len() > view.rows.len() * 2 + 500 { heights.of.clear(); }
+            if heights.of.len() > view.rows.len() * 2 + 500 { heights.of.retain(|_, k| k.seen + 1 >= pass); }
             let (turn, mut again) = (heights.turn, AGAIN);
             let sight = ui.clip_rect().y_range().expand(MARGIN);
             let mut previous: Option<&Message> = None;
-            // Once older ones were loaded, what was being read stays where it is.
-            let first = egui::Id::unique(("first", &view.room, desk.thread, &view.focus));
-            let start = ui.cursor().top();
-            let had = ui.data(|d| d.get_temp::<String>(first));
-            let leading = view.rows.iter().find_map(|r| if let Row::Message(m) = r { Some(&m.key) } else { None });
-            let came = had.as_ref().filter(|h| leading.is_some_and(|l| l != *h) && view.rows.iter().any(|r| matches!(r, Row::Message(m) if m.key == **h)));
-            if had.as_ref() != leading && let Some(leading) = leading { ui.data_mut(|d| d.insert_temp(first, leading.clone())); }
             let (mut closed, mut grouped) = (0, 0);
             for (n, row) in view.rows.iter().enumerate() {
                 if n < closed { continue; }
-                if let (Some(came), Row::Message(m)) = (came, row) && m.key == *came && ui.clip_rect().top() > start - 200.0 {
-                    ui.scroll_with_delta_animation(vec2(0.0, start - ui.cursor().top()), egui::style::ScrollAnimation::none());
-                    ui.ctx().request_discard("older messages came");
-                }
                 // Many small notes in a row become one, which can be opened.
                 if n >= grouped && matches!(row, Row::Message(m) if m.note.is_some()) {
                     grouped = n + notes::run(&view.rows[n..]);
                     let notes: Vec<&Message> = view.rows[n..grouped].iter().filter_map(|r| match r { Row::Message(m) if !left_out(settings, m) && !expired(view, m) => Some(&**m), _ => None }).collect();
                     let wanted = target.is_some() && notes.iter().any(|m| m.event_id == target);
-                    if notes.len() > 2 && !wanted { previous = None; if !summary(ui, &notes, desk) { closed = grouped; continue; } }
+                    if notes.len() > 2 && !wanted {
+                        previous = None;
+                        let top = ui.cursor().top();
+                        if let Some(kept) = heights.of.get(&*mark_of(notes[0], true)).filter(|k| k.seen + 1 == pass) { moved.get_or_insert(top - origin - kept.top); }
+                        let open = summary(ui, &notes, desk);
+                        // The first one that isn't left out.
+                        let at = (n..grouped).find(|i| matches!(&view.rows[*i], Row::Message(m) if std::ptr::eq(&**m, notes[0]))).unwrap_or(n);
+                        heights.spots.push((at, true, top, ui.cursor().top()));
+                        if !open { closed = grouped; continue; }
+                    }
                 }
                 match row {
                     Row::Start => beginning(ui, desk),
@@ -100,10 +149,15 @@ pub(super) fn timeline(ui: &mut Ui, view: &Timeline, desk: &mut Desk) -> bool {
                         previous = Some(m);
                         let jump = target.is_some() && m.event_id == target && !ui.data(|d| d.get_temp::<bool>(jumped).unwrap_or(false));
                         let top = ui.cursor().top();
-                        let known = heights.of.get(&m.key).copied();
-                        let away = known.is_some_and(|(height, _)| !sight.intersects(egui::Rangef::new(top, top + height)));
-                        if away && !jump && let Some((height, measured)) = known {
-                            if measured == turn || again == 0 { ui.allocate_space(vec2(ui.available_width(), height)); continue; }
+                        let known = heights.of.get(&*mark_of(m, false)).copied();
+                        let seen = known.filter(|k| k.seen + 1 == pass);
+                        if found.is_none() && let Some(lost) = &heights.lost && let Some(row) = lost.rows.iter().find(|r| m.event_id.as_ref() == Some(&r.0)) { found = Some((top, row.1)); }
+                        let away = known.is_some_and(|k| !sight.intersects(egui::Rangef::new(top, top + k.height)));
+                        // With older ones above it, it may lose its sender. Then its text has to stay and not its upper edge.
+                        let recast = seen.filter(|k| k.follows != follows && !away);
+                        if recast.is_none() && let Some(kept) = seen { moved.get_or_insert(top - origin - kept.top); }
+                        if away && !jump && let Some(Kept { height, turn: measured, .. }) = known {
+                            if measured == turn || again == 0 { ui.allocate_space(vec2(ui.available_width(), height)); heights.spots.push((n, false, top, top + height)); continue; }
                             again -= 1;
                         }
                         // Only what is in sight asks for pictures.
@@ -113,22 +167,52 @@ pub(super) fn timeline(ui: &mut Ui, view: &Timeline, desk: &mut Desk) -> bool {
                         let drawn = ui.push_id(&m.key, |ui| message(ui, m, follows, newest == Some(n), desk));
                         desk.pics.quiet = before;
                         let height = drawn.response.rect.height();
-                        match heights.of.get_mut(&m.key) { Some(kept) => *kept = (height, turn), None => { heights.of.insert(m.key.clone(), (height, turn)); } }
+                        if let Some(kept) = recast { moved.get_or_insert(top + height - origin - kept.top - kept.height); }
+                        heights.spots.push((n, false, top, top + height));
+                        match heights.of.get_mut(&*mark_of(m, false)) { Some(kept) => (kept.height, kept.turn, kept.follows) = (height, turn, follows), None => { heights.of.insert(mark_of(m, false).into_owned(), Kept { height, turn, follows, top: 0.0, seen: 0 }); } }
                         if jump {
-                            drawn.inner.scroll_to_me(Some(Align::Center));
+                            led = true;
+                            drawn.inner.scroll_to_me_animation(Some(Align::Center), egui::style::ScrollAnimation::none());
                             ui.data_mut(|d| d.insert_temp(jumped, true));
                         }
                     }
                 }
             }
             if again == 0 { ui.ctx().request_repaint(); }
+            for upload in uploads { uploading(ui, upload, desk); }
             if view.focus.is_some() && !view.loading && !view.at_end { ui.vertical_centered(|ui| if ui.button(t("Load newer messages")).clicked() { desk.out.push(Command::LoadNewer); }); }
         });
         // Up to the very end, as the view only follows new messages from there.
         let end = Rect::from_min_max(egui::pos2(ui.min_rect().left(), ui.min_rect().bottom()), ui.min_rect().left_bottom());
-        if ui.data_mut(|d| d.remove_temp::<bool>(down)).is_some() { ui.scroll_to_rect(end, Some(Align::BOTTOM)); }
+        if ui.data_mut(|d| d.remove_temp::<bool>(down)).is_some() { led = true; ui.scroll_to_rect(end, Some(Align::BOTTOM)); }
         if sent > 0 { ui.scroll_to_rect_animation(end, Some(Align::BOTTOM), egui::style::ScrollAnimation::none()); ui.ctx().request_repaint(); }
+        origin
     });
+    let origin = area.inner;
+    let held = !heights.follows && !led && sent == 0;
+    // Asking for it while drawing doesn't do: such a wish is dropped as soon as the wheel turns, and it does turn when older messages come.
+    let by = if let Some((top, wanted)) = found { (heights.lost, heights.loose) = (None, 2); top - area.inner_rect.top() - wanted } else if held { moved.unwrap_or_default() } else { 0.0 };
+    if by.abs() > 0.01 {
+        // What was lost is somewhere else altogether, wherever the view has gone since.
+        heights.goal = Some(if let Some((top, wanted)) = found { top - origin - wanted } else { area.state.unclamped_offset().y + by });
+        // Nobody gets to see it at the wrong place.
+        if by.abs() > 0.5 { ui.ctx().request_discard("something above changed"); } else { ui.ctx().request_repaint(); }
+    }
+    if held && moved.is_none() && found.is_none() && !heights.reading.is_empty() && !heights.spots.is_empty() { heights.lost = Some(Lost { rows: std::mem::take(&mut heights.reading), since: now, asked: None }); }
+    if let Some(lost) = &mut heights.lost {
+        // Whoever scrolls on in the meantime has something else in mind.
+        if now - lost.since > SEARCH || scrolls && now - lost.since > 0.5 || view.at_start && lost.asked.is_some() { heights.lost = None; }
+        else if !view.loading && !view.at_start && lost.asked != Some(view.rows.len()) { lost.asked = Some(view.rows.len()); desk.out.push(Command::LoadOlder { thread: desk.thread }); }
+    }
+    let far = area.content_size.y - area.inner_rect.height();
+    // The area goes on to the new end by itself, but only after this was drawn at the old one.
+    if heights.follows && by == 0.0 && (far.max(0.0) - (area.inner_rect.top() - origin)).abs() > 0.5 && area.state.unclamped_offset().y >= far - 1.0 { ui.ctx().request_discard("the end is somewhere else"); }
+    if !heights.spots.is_empty() {
+        see(&mut heights, view, origin, area.inner_rect.y_range(), by);
+        heights.follows = view.focus.is_none() && heights.loose == 0 && area.state.unclamped_offset().y >= far - 1.0;
+    } else if view.loading { heights.reading.clear(); heights.follows = true; }
+    let short = (far <= 0.0 && !view.loading).then_some(view.rows.len());
+    if std::mem::replace(&mut heights.short, short) != short { ui.ctx().request_repaint(); }
     let below = area.content_size.y - area.inner_rect.height() - area.state.clamped_offset().y;
     if below > 300.0 || view.focus.is_some() {
         let rect = Rect::from_center_size(area.inner_rect.right_bottom() - vec2(36.0, 32.0), vec2(38.0, 38.0));
@@ -139,6 +223,68 @@ pub(super) fn timeline(ui: &mut Ui, view: &Timeline, desk: &mut Desk) -> bool {
         if button.on_hover_text(t("Go to the newest")).clicked() { if view.focus.is_some() { desk.out.push(Command::OpenRoom(view.room.clone())); } ui.data_mut(|d| d.insert_temp(down, true)); ui.ctx().request_repaint(); }
     }
     view.focus.is_none() && area.state.clamped_offset().y + area.inner_rect.height() >= area.content_size.y - 40.0
+}
+
+/// Notes which rows are in sight, once the view has moved `by` so much.
+fn see(heights: &mut Heights, view: &Timeline, origin: f32, sight: egui::Rangef, by: f32) {
+    let (upper, lower) = (sight.min + by, sight.max + by);
+    let Heights { spots, of, reading, pass, .. } = heights;
+    let shown = || spots.iter().filter(|s| s.3 > upper && s.2 < lower);
+    // One that is cut off at the edge may change its size above it, so the first whole one counts.
+    let whole = shown().any(|s| s.2 >= upper - 1.0);
+    reading.clear();
+    for (n, several, top, _) in shown().filter(|s| !whole || s.2 >= upper - 1.0) {
+        let Row::Message(m) = &view.rows[*n] else { continue };
+        let mark = mark_of(m, *several);
+        match of.get_mut(&*mark) { Some(kept) => (kept.top, kept.seen) = (top - origin, *pass), None => { of.insert(mark.into_owned(), Kept { height: 0.0, turn: 0, follows: false, top: top - origin, seen: *pass }); } }
+        if reading.len() < 5 && let Some(id) = &m.event_id { reading.push((id.clone(), top - upper)); }
+    }
+}
+
+/// A file on its way, at the end of the conversation, where its message will be.
+fn uploading(ui: &mut Ui, u: &Upload, desk: &mut Desk) {
+    let p = palette(ui.ctx());
+    let gutter = if desk.thread { 54.0 } else if desk.pics.state.settings.view.layout == Style::Irc && ui.available_width() >= 460.0 { NAMES } else { GUTTER };
+    let name = if u.voice { t("Voice message") } else { &u.name };
+    let part = if u.event_id.is_some() { 1.0 } else if u.total > 0 { (u.sent as f64 / u.total as f64).min(1.0) } else { 0.0 };
+    let percent = format!("{:.0}%", (part * 100.0).floor());
+    ui.push_id(("upload", u.id), |ui| Frame::new().inner_margin(Margin { left: 0, right: 0, top: 6, bottom: 3 }).show(ui, |ui| ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        ui.add_space(gutter);
+        Frame::new().fill(p.hover).corner_radius(8).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - 56.0).clamp(60.0, 380.0));
+            ui.spacing_mut().item_spacing = vec2(8.0, 6.0);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+                ui.painter().circle_filled(rect.center(), 16.0, p.page);
+                icon::paint(ui.painter(), icon::within(rect, 18.0), if u.error.is_some() { Icon::Alert } else if u.voice { Icon::Mic } else { Icon::File }, if u.error.is_some() { p.alert } else { p.muted });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    // Nothing can be stopped any more once the server has it.
+                    if u.error.is_none() && u.event_id.is_none() && icon_button(ui, Icon::Close, t("Cancel"), 32.0).clicked() { desk.out.push(Command::StopUpload(u.id)); }
+                    ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.add(egui::Label::new(bidi::line(name)).truncate());
+                        let (said, color) = if u.error.is_some() { (t("Not sent").to_owned(), p.alert) } else if part >= 1.0 { (t("Almost done…").to_owned(), p.muted) }
+                            else if u.total == 0 { (format!("{}, {}", t("Preparing…"), size(u.size)), p.muted) }
+                            else { (format!("{percent}, {}", tf("{} of {}", &[&size((u.size as f64 * part) as u64), &size(u.size)])), p.muted) };
+                        ui.label(RichText::new(said).small().color(color));
+                    });
+                });
+            });
+            if let Some(why) = &u.error {
+                ui.add(egui::Label::new(RichText::new(i18n::said(why)).small().color(p.muted)).wrap());
+                ui.horizontal(|ui| {
+                    if ui.small_button(t("Try again")).clicked() { desk.out.push(Command::RetryUpload(u.id)); }
+                    if ui.small_button(t("Discard")).clicked() { desk.out.push(Command::StopUpload(u.id)); }
+                });
+                return;
+            }
+            let (bar, response) = ui.allocate_exact_size(vec2(ui.available_width(), 6.0), Sense::hover());
+            response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::ProgressIndicator, true, format!("{}: {percent}", tf("Uploading {}", &[name]))));
+            ui.painter().rect_filled(bar, 3, p.border);
+            if part > 0.0 { ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2((bar.width() * part as f32).max(6.0), 6.0)), 3, p.accent); }
+        }));
+    })));
 }
 
 /// Says in one line what several notes are about. Returns whether all of them are shown.
