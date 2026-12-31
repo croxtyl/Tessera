@@ -226,7 +226,8 @@ Setting `TESSERA_NO_KEYRING` does the same for the app itself.
 Pushing a tag named like a version starts `.github/workflows/build.yml`. It checks
 and tests first, then builds for Linux and Windows, makes the installer
 (`packaging/windows.nsi`) and tries it, and publishes the result, with
-that version in the programs. When a test fails, nothing is built. "Run workflow" on
+that version in the programs. If the tag already has a release, for example one written on
+GitHub, the files are added to it. When a test fails, nothing is built. "Run workflow" on
 GitHub does the same without publishing; the packages are then on the run's page. Other pushes
 start no build, so run `cargo test` and `cargo clippy --all-targets` yourself.
 `advisories.yml` looks every week for known vulnerabilities in the libraries:

@@ -1,4 +1,5 @@
 # Tests, builds and publishes a release when a tag like v1.25.32 is pushed. Nothing is built before all tests have passed.
+# A release that already exists for the tag gets the files added to it.
 # Started by hand, it does the same without publishing anything: what it packed can be downloaded from the run's page.
 #
 # There is no cache on purpose: GitHub keeps one apart for each tag, so no release could use that of another.
@@ -203,6 +204,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          # A version like v1.26.0-rc.1 is not offered as the latest one.
-          kind=(); case $TAG in *-*) kind=(--prerelease) ;; esac
-          gh release create "$TAG" dist/* --verify-tag --title "Tessera ${TAG#v}" --generate-notes "${kind[@]}"
+          # A release written by hand for this tag only gets the files, its title and notes stay as they are.
+          # Files of the same name are replaced, so that this job can be run again.
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            # A version like v1.26.0-rc.1 is not offered as the latest one.
+            kind=(); case $TAG in *-*) kind=(--prerelease) ;; esac
+            gh release create "$TAG" dist/* --verify-tag --title "Tessera ${TAG#v}" --generate-notes "${kind[@]}"
+          fi
